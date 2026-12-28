@@ -77,7 +77,7 @@ This is the **single high-level feature tracker for v1**. Checked features are i
 
 | Area | Current status | Next milestone |
 | --- | --- | --- |
-| 🪟 **Window management** | Core tiling implemented; multi-display awaiting validation | Unrestricted real-app/startup checks and fully enabled SIP compatibility |
+| 🪟 **Window management** | Core tiling implemented; multi-display and the automation interface awaiting validation | Unrestricted real-app/startup checks and fully enabled SIP compatibility |
 | ☕ **Keep Awake** | Implemented and owner-accepted | Preserve accepted behavior as focus tools are added |
 | 🎯 **Focus tools** | Flow implemented and owner-accepted | Preserve accepted behavior; include Flow in the next release |
 | 🚀 **App experience** | Basic menu-bar app and permission guidance implemented | Launch at login and permission recovery |
@@ -104,6 +104,7 @@ Update the checklist **and summary above** whenever implementation or validation
 - [x] Animated layout transitions with Reduce Motion support.
 - [x] Windows that can't shrink to their tile get room from their neighbors, and a window that still doesn't fit floats until there's room.
 - [x] Dragging a tiled window outlines where it can go and fills where it lands; quick drags swap too.
+- [ ] **Awaiting validation:** other apps you allow can read displays and Desktops, switch Desktops, float and retile windows, and keep space free for a bar.
 - [ ] **Awaiting validation:** multi-display tiling, cross-display focus and optional display-transfer shortcuts are implemented; 179 tests, 16 native checks and 19 owner-observed guarded-preview checks passed. Unrestricted real-app/startup validation and full-SIP compatibility remain pending.
 
 ### ☕ Keep work uninterrupted
@@ -142,6 +143,7 @@ Flow has passed automated, agent-verified, and owner-confirmed checks, including
 - **Multi-display:** [implementation plan](docs/plans/multi-display-tiling-implementation-plan.md).
 - **Keep Awake:** [implementation plan](docs/plans/keep-awake-implementation-plan.md) · [validation record](docs/qa/keep-awake-validation.md).
 - **Flow:** [feature spec](docs/plans/flow-feature-spec.md) · [validation record](docs/qa/flow-validation.md).
+- **Automation interface:** [functional spec](docs/spec/automation.md).
 - **Window minimum sizes:** [feature spec](docs/plans/window-minimum-sizes-feature-spec.md).
 - **Focus and release work:** tracked above; add detailed plans when work begins.
 

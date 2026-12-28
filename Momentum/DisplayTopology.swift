@@ -2,6 +2,14 @@ import CoreGraphics
 
 typealias DisplayID = UInt32
 
+/// Points kept free of tiles at each edge of a display.
+struct EdgeReservation: Equatable {
+    var top: CGFloat = 0
+    var bottom: CGFloat = 0
+    var left: CGFloat = 0
+    var right: CGFloat = 0
+}
+
 /// Normalized inputs only. Live screen/managed-Space mapping is gated on native feasibility.
 struct DisplayTopology {
     enum SpaceKind: Equatable {
@@ -30,6 +38,16 @@ struct DisplayTopology {
             let dx = min(requested, max(0, (usableFrame.width - 1) / 2))
             let dy = min(requested, max(0, (usableFrame.height - 1) / 2))
             return usableFrame.insetBy(dx: dx, dy: dy)
+        }
+
+        /// Measured from the display's own edges, so space the menu bar or Dock already takes isn't added twice.
+        func reserving(_ edges: EdgeReservation) -> Display {
+            let inner = CGRect(x: frame.minX + edges.left, y: frame.minY + edges.top,
+                               width: frame.width - edges.left - edges.right,
+                               height: frame.height - edges.top - edges.bottom)
+            let usable = usableFrame.intersection(inner)
+            guard inner.width > 0, inner.height > 0, usable.width > 0, usable.height > 0 else { return self }
+            return Display(id: id, frame: frame, usableFrame: usable, activeSpace: activeSpace)
         }
     }
 

@@ -14,15 +14,23 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
                 setAside.removeAll(); noRoomMessage = nil
             }
             refresh()
+            onStateChange?()
         }
     }
-    private(set) var isTrusted = false
+    private(set) var isTrusted = false {
+        didSet { onStateChange?() }
+    }
     /// Says which windows float because they don't fit (MD-31).
     private(set) var noRoomMessage: String?
     private(set) var lastDesktopMoveError: String?
     private(set) var lastDesktopSwitchError: String?
     private(set) var isRecoveringDock = false
     private(set) var canRecoverDesktopSwitching = false
+
+    /// Tells the automation interface that tiling, displays or Desktops may have changed.
+    @ObservationIgnored var onStateChange: (() -> Void)?
+    /// Space at the edges of displays that connected apps keep free of tiles (AI-09).
+    @ObservationIgnored private var reservations: [DisplayID: EdgeReservation] = [:]
 
     @ObservationIgnored private let configStore: ConfigStore
     @ObservationIgnored private let observer = WindowObserver()
@@ -116,6 +124,26 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         else { lastDesktopSwitchError = "The Dock couldn't be restarted. Try again or restart it manually." }
     }
 
+    var automationState: AutomationState {
+        AutomationState(inventory: inventoryNow(), tiling: !isTrusted ? .needsPermission : isEnabled ? .active : .paused)
+    }
+
+    func reserve(_ reservations: [DisplayID: EdgeReservation]) {
+        guard reservations != self.reservations else { return }
+        self.reservations = reservations
+        refresh()
+    }
+
+    private func inventoryNow() -> Spaces.DisplayInventory {
+        let live = environment.inventory()
+        guard !reservations.isEmpty else { return live }
+        return .init(topology: .init(displays: live.topology.displays.map(reserving)), desktops: live.desktops)
+    }
+
+    private func reserving(_ display: DisplayTopology.Display) -> DisplayTopology.Display {
+        reservations[display.id].map(display.reserving) ?? display
+    }
+
     private func refresh() {
         guard isEnabled, isTrusted, !isSuspended, !isTrackingDrag else { return }
         guard let reload = environment.reload else { reconcile(); return }
@@ -142,7 +170,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         isUpdatingLayout = true
         let signpost = tilingSignposter.beginInterval("refresh")
         defer { isUpdatingLayout = false; tilingSignposter.endInterval("refresh", signpost) }
-        inventory = environment.inventory()
+        inventory = inventoryNow()
         for (id, state) in animations where bounds(for: state.key, in: inventory) != state.bounds {
             cancelAnimation(on: id)
         }
@@ -203,6 +231,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         for key in visible.keys { apply(key) }
         setAside = setAside.filter { layoutState.trees[$0.key] != nil }
         updateNoRoomMessage(on: visible.keys)
+        onStateChange?()
     }
 
     private func deferRefresh() {
@@ -385,7 +414,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         defer { isUpdatingLayout = false; tilingSignposter.endInterval("tick", signpost) }
         // Still showing the animation's Space also means the display is still eligible: a Space's kind never changes.
         guard isEnabled, isTrusted, !isSuspended, !isTrackingDrag,
-              let live = environment.display(display), live.activeSpace?.id == state.key.spaceID,
+              let live = environment.display(display).map(reserving), live.activeSpace?.id == state.key.spaceID,
               live.tilingBounds(padding: config.outerPadding) == state.bounds,
               state.offSpace.isDisjoint(with: state.targets.keys) else {
             cancelAnimation(on: display)
@@ -458,7 +487,23 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         floating.contains(window.id) || window.bundleID.map(config.floatingBundleIDs.contains) == true
     }
 
-    func perform(_ action: Action) {
+    /// Runs `action` for a connected app and returns why it couldn't, or nil once it's done.
+    func performForApp(_ action: Action) async -> String? {
+        guard isTrusted else { return "Momentum needs its tiling permissions." }
+        guard !isSuspended, !isRecoveringDock, !isTrackingDrag else { return "Momentum is busy moving a window." }
+        if case .switchToDesktop = action {
+            perform(action, isKeyPress: false)
+            await desktopSwitchTask?.value
+            return lastDesktopSwitchError
+        }
+        guard isEnabled else { return "Window Tiling is paused." }
+        perform(action)
+        await actionTask?.value
+        return nil
+    }
+
+    /// `isKeyPress` is false when no key was pressed, so macOS can't have the shortcut already.
+    func perform(_ action: Action, isKeyPress: Bool = true) {
         guard isTrusted, !isSuspended, !isRecoveringDock, !isTrackingDrag else { return }
         switch action {
         case .switchToDesktop, .toggleKeepAwake, .toggleFlow, .endFlow: break
@@ -470,15 +515,15 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
             actionTask = Task { [weak self] in
                 await previous?.value
                 await reload()
-                self?.performNow(action)
+                self?.performNow(action, isKeyPress: isKeyPress)
                 tilingSignposter.endInterval("action", signpost)
             }
             return
         }
-        performNow(action)
+        performNow(action, isKeyPress: isKeyPress)
     }
 
-    private func performNow(_ action: Action) {
+    private func performNow(_ action: Action, isKeyPress: Bool) {
         guard isTrusted, !isSuspended, !isRecoveringDock, !isTrackingDrag else { return }
         switch action {
         case .sendToDesktop(let number): sendToDesktop(number)
@@ -488,7 +533,8 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
             dismissDesktopSwitchError()
             desktopSwitchTask = Task { [weak self] in
                 guard let self else { return }
-                var result = await environment.switchDesktop(number, config.bindings[.switchToDesktop(number)] ?? nil)
+                let pressed = isKeyPress ? config.bindings[.switchToDesktop(number)] ?? nil : nil
+                var result = await environment.switchDesktop(number, pressed)
                 // After a wake or display change the Dock can ignore Desktop shortcuts until it restarts.
                 // Restarting it restores minimized windows on some macOS builds, so it's the last resort.
                 if result == .timedOut, !Task.isCancelled {
@@ -569,7 +615,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     }
 
     private func sendToDesktop(_ number: Int) {
-        let snapshot = environment.inventory()
+        let snapshot = inventoryNow()
         guard let window = environment.focusedWindow(), let key = key(for: window, in: snapshot),
               let desktops = snapshot.desktops[key.displayID] else { return }
         guard let target = Spaces.desktopSpace(number, in: desktops) else {
@@ -593,7 +639,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     }
 
     private func sendToDisplay(_ step: DisplayTopology.Step) {
-        let snapshot = environment.inventory()
+        let snapshot = inventoryNow()
         guard let window = environment.focusedWindow(), let source = key(for: window, in: snapshot),
               let destination = snapshot.topology.destination(from: source.displayID, step: step) else { return }
         // A single eligible display is a true no-op, including layout/frame writes.
@@ -631,7 +677,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
                 target = placement
             }
         }
-        let client = DisplayMover.Client(topology: { self.environment.inventory().topology },
+        let client = DisplayMover.Client(topology: { self.inventoryNow().topology },
             membership: { self.environment.space(window.id) }, frame: window.readCurrentFrame,
             serverFrame: { self.environment.serverFrame(window.id) },
             moveSpace: { try await self.environment.moveToSpace(window.id, $0) },
@@ -714,7 +760,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     /// Internal event seam for injected coordinator tests; only native observer callbacks call this live.
     func drop(_ window: TilingEnvironment.Window, source: LayoutKey?, resized: Bool) {
         guard isEnabled, isTrusted, !isSuspended, !isRecoveringDock, !environment.mousePressed(), window.isStandard else { return }
-        let snapshot = environment.inventory()
+        let snapshot = inventoryNow()
         if let source, source.displayID != window.frame.flatMap({ snapshot.topology.owner(of: $0)?.id }),
            layoutState.trees[source]?.contains(window.id) == true, !isFloating(window),
            let frame = window.frame, let destination = snapshot.topology.owner(of: frame), destination.isEligible {
