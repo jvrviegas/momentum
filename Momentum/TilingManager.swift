@@ -493,7 +493,11 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         guard !isSuspended, !isRecoveringDock, !isTrackingDrag else { return "Momentum is busy moving a window." }
         if case .switchToDesktop = action {
             perform(action, isKeyPress: false)
-            await desktopSwitchTask?.value
+            // macOS's shortcut can be Momentum's too. Sending it then fires that one, which takes over the switch.
+            while let task = desktopSwitchTask {
+                await task.value
+                if task == desktopSwitchTask { break }
+            }
             return lastDesktopSwitchError
         }
         guard isEnabled else { return "Window Tiling is paused." }

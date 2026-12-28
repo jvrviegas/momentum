@@ -280,6 +280,24 @@ struct AutomationTests {
         #expect(f.tiling.switchPresses.last == KeyCombo(key: "2", modifiers: [.alt]))
     }
 
+    /// With the same keys bound in Momentum and macOS, sending macOS's shortcut also fires Momentum's own,
+    /// which takes over the switch.
+    @Test func aSwitchTakenOverByMomentumsOwnShortcutIsStillWaitedFor() async throws {
+        let f = TilingFixture(); defer { f.cleanup() }
+        var environment = f.environment
+        var manager: TilingManager!
+        environment.switchDesktop = { number, pressed in
+            if pressed == nil {
+                manager.perform(.switchToDesktop(number))
+                return .cancelled
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+            return .shortcutUnavailable
+        }
+        manager = TilingManager(configStore: f.config.store, environment: environment, initiallyTrusted: true)
+        #expect(await manager.performForApp(.switchToDesktop(2))?.contains("Mission Control") == true)
+    }
+
     @Test func aDesktopThatIsKnownNotToExistIsRefused() async throws {
         let f = AutomationFixture(); defer { f.cleanup() }
         f.tiling.displayInventory = TilingFixture(shared: true).displayInventory

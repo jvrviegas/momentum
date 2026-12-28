@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | **Area owner** | João |
-| **Verification** | 2026-12-28: automated tests with `nc` as a separate client process, including a denied, a crashed and an endless client. Not yet run against real Desktops, a real alert or more than one display |
+| **Verification** | 2026-12-28: automated tests with `nc` as a separate client process, including a denied, a crashed and an endless client. 2026-12-28: a live check on one display with 8 Desktops and partly disabled SIP covered the alert, state, events, Desktop switching, retiling and edge reservations, including a crashed app. It found `switch-desktop` replying too early when Momentum and macOS share a shortcut, since fixed but not yet run live. Not yet run with more than one display |
 
 ## Overview
 
