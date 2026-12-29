@@ -27,7 +27,9 @@ struct TaskKeepAwakeScheduler: KeepAwakeScheduler {
 
 /// Preferences are durable; this session and its sleep-inclusive deadline never are.
 @Observable final class KeepAwakeService {
-    private(set) var mode: KeepAwakeMode?
+    private(set) var mode: KeepAwakeMode? {
+        didSet { onStateChange?() }
+    }
     private(set) var deadline: Double?
     private(set) var isSuspended = false
     private(set) var error: String?
@@ -37,6 +39,8 @@ struct TaskKeepAwakeScheduler: KeepAwakeScheduler {
     /// Flow compares it to tell whether people changed the session Flow started.
     private(set) var revision = 0
 
+    /// Tells the automation interface that a session may have started or ended.
+    @ObservationIgnored var onStateChange: (() -> Void)?
     @ObservationIgnored private let store: ConfigStore
     @ObservationIgnored private let assertions: PowerAssertions
     @ObservationIgnored private let now: @MainActor () -> Double

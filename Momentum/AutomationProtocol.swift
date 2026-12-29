@@ -11,7 +11,9 @@ enum AutomationProtocol {
         case hello, state, subscribe
         case switchDesktop = "switch-desktop"
         case toggleFloat = "toggle-float"
-        case retile, reserve
+        case retile
+        case toggleKeepAwake = "toggle-keep-awake"
+        case reserve
     }
 
     enum Edge: String, Decodable {
@@ -114,6 +116,8 @@ struct AutomationState: Encodable, Equatable {
     }
 
     let tiling: Tiling
+    /// Whether a Keep Awake session is active. The server fills it in, because tiling doesn't know.
+    var keepAwake = false
     let displays: [Display]
 
     init(inventory: Spaces.DisplayInventory, tiling: Tiling) {

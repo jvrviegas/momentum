@@ -8,6 +8,7 @@ import Testing
 @MainActor
 final class AutomationFixture {
     let tiling = TilingFixture()
+    let awake = KeepAwakeFixture()
     let manager: TilingManager
     let access: AutomationAccess
     let server: AutomationServer
@@ -28,7 +29,7 @@ final class AutomationFixture {
         }
         // Sockets allow about 100 characters, which the usual temporary folder can exceed.
         location = URL(filePath: "/tmp/momentum-\(UUID().uuidString.prefix(8))/automation.sock")
-        server = AutomationServer(manager: manager, access: access, location: location)
+        server = AutomationServer(manager: manager, keepAwake: awake.service, access: access, location: location)
         asked = { [weak self] in self?.questions.append($0) }
         server.start()
     }
@@ -53,6 +54,7 @@ final class AutomationFixture {
         clients.forEach { $0.crash() }
         server.stop()
         tiling.cleanup()
+        awake.cleanup()
         UserDefaults.standard.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: location.deletingLastPathComponent())
     }
@@ -153,7 +155,7 @@ struct AutomationTests {
         let reply = try await f.client().request("hello", ["version": 1])
         let result = try #require(reply["result"] as? [String: Any])
         #expect(result["version"] as? Int == 1)
-        #expect(result["methods"] as? [String] == ["hello", "state", "subscribe", "switch-desktop", "toggle-float", "retile", "reserve"])
+        #expect(result["methods"] as? [String] == ["hello", "state", "subscribe", "switch-desktop", "toggle-float", "retile", "toggle-keep-awake", "reserve"])
         #expect(f.questions == ["nc"])
     }
 
@@ -327,6 +329,35 @@ struct AutomationTests {
         #expect(try await client.request("state")["result"] != nil)
         #expect(code(try await client.request("retile")) == "unavailable")
         #expect(code(try await client.request("switch-desktop", ["number": 1])) == "unavailable")
+    }
+
+    @Test func keepAwakeIsToggledAndEveryChangeIsReported() async throws {
+        let f = AutomationFixture(trusted: false); defer { f.cleanup() }
+        func isOn(_ message: [String: Any]?, _ key: String) -> Bool? { (message?[key] as? [String: Any])?["keepAwake"] as? Bool }
+        let client = try await f.greetedClient(), watcher = try await f.greetedClient()
+        #expect(isOn(try await watcher.request("subscribe"), "result") == false)
+        #expect(try await client.request("toggle-keep-awake")["result"] != nil)
+        #expect(f.awake.service.isActive && f.awake.service.remainingMinutes == 30)
+        #expect(isOn(try await watcher.next(), "data") == true)
+        #expect(isOn(try await client.request("state"), "result") == true)
+        // The user stops it in the menu, and a timed one ends by itself.
+        f.awake.service.stop()
+        #expect(isOn(try await watcher.next(), "data") == false)
+        #expect(try await client.request("toggle-keep-awake")["result"] != nil)
+        #expect(isOn(try await watcher.next(), "data") == true)
+        f.awake.time += 1800
+        f.awake.scheduler.fireLatest()
+        #expect(isOn(try await watcher.next(), "data") == false)
+    }
+
+    @Test func keepAwakeThatMacOSRefusesIsReported() async throws {
+        let f = AutomationFixture(); defer { f.cleanup() }
+        f.awake.client.failCreateAt = 1
+        let client = try await f.greetedClient()
+        let reply = try await client.request("toggle-keep-awake")
+        #expect(code(reply) == "unavailable")
+        #expect((reply["error"] as? [String: Any])?["message"] as? String == f.awake.service.error)
+        #expect(!f.awake.service.isActive)
     }
 
     @Test func reservedSpaceKeepsPaddingAndIsFreedWhenTheAppCrashes() async throws {

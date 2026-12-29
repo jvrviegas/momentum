@@ -374,7 +374,7 @@ struct SettingsView: View {
             } header: {
                 Text("Connected Apps")
             } footer: {
-                Text("Allowed apps can see your displays and Desktops, switch Desktops, float and retile windows, and keep space free at the edge of a display. Momentum asks again if you remove an app.")
+                Text("Allowed apps can see your displays and Desktops, switch Desktops, float and retile windows, turn Keep Awake on and off, and keep space free at the edge of a display. Momentum asks again if you remove an app.")
             }
             Section {
                 Text(configStore.location.path)

@@ -104,7 +104,7 @@ Update the checklist **and summary above** whenever implementation or validation
 - [x] Animated layout transitions with Reduce Motion support.
 - [x] Windows that can't shrink to their tile get room from their neighbors, and a window that still doesn't fit floats until there's room.
 - [x] Dragging a tiled window outlines where it can go and fills where it lands; quick drags swap too.
-- [ ] **Awaiting validation:** other apps you allow can read displays and Desktops, switch Desktops, float and retile windows, and keep space free for a bar.
+- [ ] **Awaiting validation:** other apps you allow can read displays and Desktops, switch Desktops, float and retile windows, turn Keep Awake on and off, and keep space free for a bar.
 - [ ] **Awaiting validation:** multi-display tiling, cross-display focus and optional display-transfer shortcuts are implemented; 179 tests, 16 native checks and 19 owner-observed guarded-preview checks passed. Unrestricted real-app/startup validation and full-SIP compatibility remain pending.
 
 ### ☕ Keep work uninterrupted

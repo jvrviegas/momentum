@@ -26,6 +26,7 @@ final class AutomationServer {
     private typealias Failure = AutomationProtocol.Failure
 
     private let manager: TilingManager
+    private let keepAwake: KeepAwakeService
     private let access: AutomationAccess
     private let location: URL
     private var listener: DispatchSourceRead?
@@ -36,8 +37,9 @@ final class AutomationServer {
     /// A longer line than this can't be a request.
     private static let longestLine = 65_536
 
-    init(manager: TilingManager, access: AutomationAccess, location: URL = AutomationServer.location) {
+    init(manager: TilingManager, keepAwake: KeepAwakeService, access: AutomationAccess, location: URL = AutomationServer.location) {
         self.manager = manager
+        self.keepAwake = keepAwake
         self.access = access
         self.location = location
     }
@@ -50,6 +52,7 @@ final class AutomationServer {
         source.resume()
         listener = source
         manager.onStateChange = { [weak self] in self?.stateChanged() }
+        keepAwake.onStateChange = { [weak self] in self?.stateChanged() }
         access.onChange = { [weak self] in self?.dropDisallowed() }
         // Desktops and displays change without tiling too, for example while it's paused.
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification)
@@ -176,9 +179,9 @@ final class AutomationServer {
         case .hello:
             greet(connection, id: request.id, version: params.version)
         case .state:
-            succeed(request.id, manager.automationState, to: connection)
+            succeed(request.id, state, to: connection)
         case .subscribe:
-            let state = manager.automationState
+            let state = state
             connection.isSubscribed = true
             connection.lastState = state
             succeed(request.id, state, to: connection)
@@ -197,6 +200,13 @@ final class AutomationServer {
             run(.toggleFloat, id: request.id, for: connection)
         case .retile:
             run(.retile, id: request.id, for: connection)
+        case .toggleKeepAwake:
+            keepAwake.toggle()
+            if let problem = keepAwake.error {
+                fail(request.id, .init(code: .unavailable, message: problem), to: connection)
+            } else {
+                succeed(request.id, AutomationProtocol.Done(), to: connection)
+            }
         case .reserve:
             guard let display = params.display, let edge = params.edge, let size = params.size,
                   AutomationProtocol.reservationRange.contains(size),
@@ -261,6 +271,12 @@ final class AutomationServer {
 
     // MARK: State
 
+    private var state: AutomationState {
+        var state = manager.automationState
+        state.keepAwake = keepAwake.isActive
+        return state
+    }
+
     /// Several changes arrive together when a Desktop or display changes, so they go out as one event.
     private func stateChanged() {
         guard publishTask == nil, connections.values.contains(where: { $0.isSubscribed || !$0.reservations.isEmpty }) else { return }
@@ -268,7 +284,7 @@ final class AutomationServer {
             try? await Task.sleep(for: .milliseconds(50))
             guard let self, !Task.isCancelled else { return }
             publishTask = nil
-            publish(manager.automationState)
+            publish(state)
         }
     }
 

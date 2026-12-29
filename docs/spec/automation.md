@@ -5,11 +5,11 @@
 | | |
 |---|---|
 | **Area owner** | João |
-| **Verification** | 2026-12-28: automated tests with `nc` as a separate client process, including a denied, a crashed and an endless client. 2026-12-28: a live check on one display with 8 Desktops and partly disabled SIP covered the alert, state, events, Desktop switching, floating, retiling and edge reservations, including a crashed app. It found `switch-desktop` replying too early when Momentum and macOS share a shortcut; after the fix, a second run confirmed the reply comes once macOS has switched. Not yet run with more than one display |
+| **Verification** | 2026-12-28: automated tests with `nc` as a separate client process, including a denied, a crashed and an endless client. 2026-12-28: a live check on one display with 8 Desktops and partly disabled SIP covered the alert, state, events, Desktop switching, floating, retiling and edge reservations, including a crashed app. It found `switch-desktop` replying too early when Momentum and macOS share a shortcut; after the fix, a second run confirmed the reply comes once macOS has switched. Not yet run with more than one display. `toggle-keep-awake` and `keepAwake` are covered by automated tests only |
 
 ## Overview
 
-Other apps on the same Mac can read Momentum's displays and Desktops, get an event when they change, and send a few commands. Momentum doesn't depend on any of these apps, and the interface has nothing specific to one of them.
+Other apps on the same Mac can read Momentum's displays and Desktops and whether Keep Awake is on, get an event when they change, and send a few commands. Momentum doesn't depend on any of these apps, and the interface has nothing specific to one of them.
 
 ## Connecting
 
@@ -18,8 +18,8 @@ Momentum listens on `~/Library/Application Support/Momentum/automation.sock`. Se
 ```console
 $ (echo '{"id":1,"method":"hello","params":{"version":1}}'; sleep 60; echo '{"id":2,"method":"state"}'; sleep 1) \
     | nc -U ~/Library/Application\ Support/Momentum/automation.sock
-{"id":1,"result":{"version":1,"momentum":"0.7.6","methods":["hello","state","subscribe","switch-desktop","toggle-float","retile","reserve"]}}
-{"id":2,"result":{"tiling":"active","displays":[{"id":1,"x":0,"y":0,"width":1512,"height":982,"showing":"desktop","desktopCount":4,"activeDesktop":2,"firstDesktopNumber":1}]}}
+{"id":1,"result":{"version":1,"momentum":"0.7.6","methods":["hello","state","subscribe","switch-desktop","toggle-float","retile","toggle-keep-awake","reserve"]}}
+{"id":2,"result":{"tiling":"active","keepAwake":false,"displays":[{"id":1,"x":0,"y":0,"width":1512,"height":982,"showing":"desktop","desktopCount":4,"activeDesktop":2,"firstDesktopNumber":1}]}}
 ```
 
 The pause leaves time to answer Momentum's question the first time. Allowing `nc` allows every script that uses it, so remove it again after trying this.
@@ -34,6 +34,7 @@ The pause leaves time to answer Momentum's question the first time. Allowing `nc
 | `switch-desktop` | `number` (1–9, as macOS numbers Desktops) | `{}` |
 | `toggle-float` | | `{}`. Acts on the focused window |
 | `retile` | | `{}` |
+| `toggle-keep-awake` | | `{}`. Starts with the remembered duration and mode, or stops |
 | `reserve` | `display`, `edge` (`top`, `bottom`, `left`, `right`), `size` (0–200 points) | `{}` |
 
 A reply has the request's `id` and either `result` or `error`. An error has a `code` and a `message` for people:
@@ -53,6 +54,7 @@ An event looks like `{"event":"state","data":{…}}` and holds the whole state.
 | Key | Value |
 |---|---|
 | `tiling` | `active`, `paused`, or `needs-permission` |
+| `keepAwake` | `true` while a Keep Awake session is active |
 | `displays[].id` | The `CGDirectDisplayID` |
 | `displays[].x`, `y`, `width`, `height` | The display in points, from the top left of the main display |
 | `displays[].showing` | `desktop`, `fullscreen`, or `unknown` |
@@ -69,7 +71,7 @@ An event looks like `{"event":"state","data":{…}}` and holds the whole state.
 - **AI-05.** When an app isn't allowed, Momentum refuses it, disconnects it, and doesn't ask again. Turning an app off or removing it in Settings › Advanced disconnects it at once. Momentum asks again about a removed app.
 - **AI-06.** When Momentum can't tell something, the state says null or `unknown`. `firstDesktopNumber` is known only while every display shares one list of Desktops, because how macOS numbers Desktops across displays isn't verified.
 - **AI-07.** When a subscribed app's state changes, it gets the whole new state within about 50 ms, and changes that arrive together are one event. macOS doesn't report a Desktop that is added or removed without switching, so that shows up with the next change.
-- **AI-08.** When an app sends a command, it runs the same action as the shortcut. `switch-desktop` replies once macOS shows another Desktop or Momentum gives up, and always sends macOS's shortcut because no key was pressed. Read the state for the outcome. A `number` known not to exist is refused.
+- **AI-08.** When an app sends a command, it runs the same action as the shortcut. `switch-desktop` replies once macOS shows another Desktop or Momentum gives up, and always sends macOS's shortcut because no key was pressed. Read the state for the outcome. A `number` known not to exist is refused. `toggle-keep-awake` works without tiling permissions, and is `unavailable` with Keep Awake's own message when macOS refuses.
 - **AI-09.** When an app reserves space at an edge, tiles stay out of it and keep the user's padding on every side. The size counts from the display's own edge, so space the menu bar or Dock already takes isn't added twice. When several apps reserve the same edge, the largest size counts. The space is freed when the app sends size 0, disconnects, quits or crashes, and when the display disconnects.
 - **AI-10.** When an app stops reading its messages or sends more than 64 KB without a line break, Momentum disconnects it.
 
