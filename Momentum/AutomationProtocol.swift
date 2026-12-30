@@ -18,6 +18,8 @@ enum AutomationProtocol {
         case toggleFloat = "toggle-float"
         case moveDivider = "move-divider"
         case rotateSplit = "rotate-split"
+        case toggleScratchpad = "toggle-scratchpad"
+        case sendToScratchpad = "send-to-scratchpad"
         case retile
         case toggleKeepAwake = "toggle-keep-awake"
         case reserve, outline

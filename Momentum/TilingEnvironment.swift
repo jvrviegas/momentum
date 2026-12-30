@@ -48,8 +48,8 @@ struct TilingEnvironment {
     var space: (WindowID) -> SpaceID?
     /// The same as `space` for several windows, without waiting on the main thread.
     var spaces: ([WindowID]) async -> [WindowID: SpaceID]
-    /// The Spaces that have windows, or nil when that can't be told.
-    var occupiedSpaces: () async -> Set<SpaceID>?
+    /// The Spaces that have windows other than the given ones, or nil when that can't be told.
+    var occupiedSpaces: (Set<WindowID>) async -> Set<SpaceID>?
     var existingWindowIDs: () -> Set<WindowID>?
     /// Whether WindowServer draws the window. An app that closes a window by hiding it leaves it on its Desktop.
     var isOrderedIn: (WindowID) -> Bool = { _ in true }
@@ -85,7 +85,7 @@ struct TilingEnvironment {
              },
              space: { Spaces.space(for: $0) },
              spaces: { await Spaces.spaces(for: $0) },
-             occupiedSpaces: { await Spaces.occupied(by: observer.watchedApps) },
+             occupiedSpaces: { await Spaces.occupied(by: observer.watchedApps, ignoring: $0) },
              existingWindowIDs: {
                  guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
                      as? [[String: Any]] else { return nil }

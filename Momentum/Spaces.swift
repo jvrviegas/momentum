@@ -244,8 +244,8 @@ enum Spaces {
     }
 
     /// The Spaces that have a window of `apps`, read off the main thread because listing every window is slow.
-    /// Hidden, minimized and closed windows don't count, and neither does one that is on every Desktop.
-    @concurrent nonisolated static func occupied(by apps: Set<pid_t>) async -> Set<SpaceID>? {
+    /// Hidden, minimized and closed windows don't count, and neither do `ignored` ones or one on every Desktop.
+    @concurrent nonisolated static func occupied(by apps: Set<pid_t>, ignoring ignored: Set<WindowID>) async -> Set<SpaceID>? {
         guard !apps.isEmpty, let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] else { return nil }
         let windows = list.compactMap { window -> WindowID? in
@@ -254,7 +254,7 @@ enum Spaces {
                   apps.contains(app) else { return nil }
             return window[kCGWindowNumber as String] as? WindowID
         }
-        return Set(windows.filter(isOrderedIn).compactMap { window in
+        return Set(windows.filter { !ignored.contains($0) && isOrderedIn($0) }.compactMap { window in
             let spaces = CGSCopySpacesForWindows(CGSMainConnectionID(), allSpacesMask, [window] as CFArray) as? [NSNumber]
             return spaces?.count == 1 ? spaces?.first?.uint64Value : nil
         })

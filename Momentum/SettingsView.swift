@@ -54,7 +54,7 @@ enum SettingsShortcutGroup: String, CaseIterable, Identifiable {
             case .moveDivider, .rotateSplit: self == .resize
             case .sendToDesktop, .switchToDesktop, .previousDesktop, .nextDesktop, .sendAndFollowToDesktop: self == .desktops
             case .sendToPreviousDisplay, .sendToNextDisplay: self == .displays
-            case .toggleFloat, .retile, .toggleKeepAwake, .toggleFlow, .endFlow: self == .other
+            case .toggleFloat, .retile, .toggleKeepAwake, .toggleFlow, .endFlow, .toggleScratchpad, .sendToScratchpad: self == .other
             }
         }
     }

@@ -19,6 +19,8 @@ enum Action: Hashable, CaseIterable, RawRepresentable, Codable, CodingKeyReprese
     case sendAndFollowToDesktop(Int)
     case moveDivider(Direction)
     case rotateSplit
+    case toggleScratchpad
+    case sendToScratchpad
 
     static var allCases: [Action] {
         Direction.allCases.map(Action.focus)
@@ -31,6 +33,7 @@ enum Action: Hashable, CaseIterable, RawRepresentable, Codable, CodingKeyReprese
             + [.previousDesktop, .nextDesktop]
             + (1...9).map(Action.sendAndFollowToDesktop)
             + Direction.allCases.map(Action.moveDivider) + [.rotateSplit]
+            + [.toggleScratchpad, .sendToScratchpad]
     }
 
     init?(rawValue: String) {
@@ -57,6 +60,8 @@ enum Action: Hashable, CaseIterable, RawRepresentable, Codable, CodingKeyReprese
         case .sendAndFollowToDesktop(let number): "send-and-follow-to-desktop-\(number)"
         case .moveDivider(let direction): "move-divider-\(direction.rawValue)"
         case .rotateSplit: "rotate-split"
+        case .toggleScratchpad: "toggle-scratchpad"
+        case .sendToScratchpad: "send-to-scratchpad"
         }
     }
 
@@ -78,6 +83,8 @@ enum Action: Hashable, CaseIterable, RawRepresentable, Codable, CodingKeyReprese
         case .sendAndFollowToDesktop(let number): "Send window to Desktop \(number) and follow"
         case .moveDivider(let direction): "Move divider \(direction.rawValue)"
         case .rotateSplit: "Rotate split"
+        case .toggleScratchpad: "Show or hide scratchpad"
+        case .sendToScratchpad: "Send window to scratchpad"
         }
     }
 }

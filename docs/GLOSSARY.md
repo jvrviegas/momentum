@@ -43,6 +43,7 @@ warmer when a session finishes.
 | Follow | Switch to the Desktop a window was just sent to | go with, jump |
 | Divider | The line between two tiles, which resizing moves | splitter, border, gap |
 | Split | Two tiles, or groups of tiles, that share a space | container, node |
+| Scratchpad | Windows kept out of the way that show over any Desktop | drawer, stash, special workspace |
 | Outline | The line a connected app has Momentum draw around the focused window | border, ring, highlight |
 | Display | A connected screen | monitor, screen |
 | Connected app | Another app that asked to control Momentum | client, integration, plugin |
