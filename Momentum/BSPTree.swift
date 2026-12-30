@@ -25,7 +25,7 @@ struct BSPTree: Equatable {
 
     private(set) var root: Node?
 
-    /// What a window needs, in a layout that makes room for minimum sizes, before its own minimum is known.
+    /// What a window needs before its own minimum is known.
     /// Without it, a side could be left 0 pt wide.
     static let smallestTile = CGSize(width: 100, height: 100)
 
@@ -367,7 +367,6 @@ struct BSPTree: Equatable {
             // The small extra keeps a share that stands for whole points from rounding down to one less.
             ((rect.length(along: candidate) - gap) * (candidate == axis ? share : 0.5) + 0.001).rounded(.down)
         }
-        guard !minimums.isEmpty else { return (axis, wanted(axis)) }
         let sizesA = minimumSizes(of: a, gap: gap, minimums: minimums)
         let sizesB = minimumSizes(of: b, gap: gap, minimums: minimums)
         for candidate in [axis, axis.flipped] {
