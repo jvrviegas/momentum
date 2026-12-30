@@ -2,6 +2,23 @@
 
 Notable changes to Momentum are documented here. Versions follow Semantic Versioning; `0.x` releases are early-stage and may change before stabilization.
 
+## [0.8.0] - 2026-12-30
+
+Early-stage prerelease with a development-signed app ZIP for local testing. It is not Developer ID-signed or notarized; automatic-update delivery is not validated.
+
+### Added
+
+- Other apps on your Mac, like a status bar or a script, can now work with Momentum if you allow them. An allowed app can see your displays and Desktops and follow their changes, switch Desktops, float and retile windows, turn Keep Awake on and off, and keep space free at the edge of a display. `docs/spec/automation.md` describes how to connect.
+- Momentum asks once for each app and recognizes it by its code signature. Settings › Advanced › Connected Apps lists every app that asked, where you can turn one off or remove it. Doing so disconnects it at once.
+- Space an app keeps free goes back to your windows when that app quits or crashes.
+
+### Compatibility
+
+- Validation includes 261 automated tests and a live check on one display with 8 Desktops, covering the permission alert, state, events, Desktop switching, floating, retiling and reserved space. Turning Keep Awake on and off from another app is covered by automated tests only. The interface has not yet been run with more than one display or end to end on a built ZIP.
+- An app without a signing certificate counts as a new app after every build, so Momentum asks about it again.
+- Existing native Desktop API, SIP, and multi-display validation limitations remain unchanged.
+- The downloadable ZIP is a development build for testing, not a notarized installer or a signed Sparkle update.
+
 ## [0.7.6] - 2026-11-25
 
 Early-stage prerelease with a development-signed app ZIP for local testing. It is not Developer ID-signed or notarized; automatic-update delivery is not validated.
