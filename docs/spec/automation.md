@@ -1,6 +1,6 @@
 # Functional Spec: Automation interface
 
-> Layer 2: **draft branch behavior**, not released. Update this file with any behavior change.
+> Layer 2 behavior, released in the 0.8.0 prerelease. Update this file with any behavior change.
 
 | | |
 |---|---|
