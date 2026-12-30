@@ -97,6 +97,18 @@ struct TileResizeTests {
         #expect(tree.windows == [1, 2, 3])
     }
 
+    @Test func aNarrowTileFurtherAwayStopsShrinking() {
+        // Three columns, the last two in one split: 1 | 2, 3.
+        var tree = BSPTree()
+        tree.insert(1, at: nil, bounds: area); tree.insert(2, at: 1, bounds: area)
+        tree.insert(3, at: 2, bounds: CGRect(x: 0, y: 0, width: 4000, height: 100))
+        tree.resize(2, to: CGRect(x: 610, y: 0, width: 490, height: 810), tolerance: 8, in: area, gap: gap)
+        #expect(tree.layout(in: area, gap: gap)[3]?.width == BSPTree.smallestTile.width)
+        tree.resize(1, to: CGRect(x: 0, y: 0, width: 700, height: 810), tolerance: 8, in: area, gap: gap)
+        #expect(tree.layout(in: area, gap: gap) == [1: CGRect(x: 0, y: 0, width: 700, height: 810), 2: CGRect(x: 710, y: 0, width: 390, height: 810),
+                                                    3: CGRect(x: 1110, y: 0, width: 100, height: 810)])
+    }
+
     /// Whatever is dragged, tiles never overlap or leave the area, and edges that weren't dragged stay.
     @Test func randomResizesKeepTheAreaTiled() async {
         var random = SystemRandomNumberGenerator()
@@ -110,10 +122,13 @@ struct TileResizeTests {
             let big = CGRect(x: 0, y: 0, width: 5000, height: 5000)
             for _ in 0..<4 {
                 let id = tree.windows.randomElement(using: &random)!, before = tree.layout(in: big, gap: gap), tile = before[id]!
-                let frame = CGRect(x: tile.minX, y: tile.minY, width: tile.width + CGFloat(Int.random(in: -300...300, using: &random)), height: tile.height)
+                let width = max(1, tile.width + CGFloat(Int.random(in: -300...300, using: &random)))
+                let frame = CGRect(x: tile.minX, y: tile.minY, width: width, height: tile.height)
                 tree.resize(id, to: frame, tolerance: 8, in: big, gap: gap)
                 let after = tree.layout(in: big, gap: gap), tiles = Array(after.values)
-                #expect(after[id]?.minX == tile.minX && after[id]?.minY == tile.minY && after[id]?.height == tile.height)
+                // A split that was turned for lack of room turns back when the drag gives it enough (MD-26).
+                let hasTurned = before.contains { after[$0.key]?.height != $0.value.height }
+                #expect(hasTurned || after[id]?.minX == tile.minX && after[id]?.minY == tile.minY)
                 #expect(tiles.allSatisfy { big.contains($0) && $0.width >= 100 && $0.height >= 100 })
                 for (index, one) in tiles.enumerated() { #expect(!tiles.dropFirst(index + 1).contains { one.intersects($0) }) }
             }
