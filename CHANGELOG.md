@@ -2,6 +2,32 @@
 
 Notable changes to Momentum are documented here. Versions follow Semantic Versioning; `0.x` releases are early-stage and may change before stabilization.
 
+## [0.10.0] - 2026-12-30
+
+Early-stage prerelease with a development-signed app ZIP for local testing. It is not Developer ID-signed or notarized; automatic-update delivery is not validated.
+
+### Added
+
+- Drag the edge between two tiles to resize them. The tiles on the other side make room while you drag, and a corner resizes in both directions.
+- Move Divider Left, Right, Up and Down resize the focused window's tile from the keyboard, 100 points at a time.
+- Rotate Split changes the focused window and its neighbor between side by side and stacked.
+- These shortcuts are unbound until you set them in Settings › Keyboard Shortcuts › Resize Tiles, so none of your current shortcuts change.
+- Connected apps can move a divider and rotate a split too. `docs/spec/automation.md` describes the new commands.
+
+### Changed
+
+- A tile you resize with the mouse now keeps its new size instead of snapping back. An edge at the side of the tiling area still snaps back, because there is no tile behind it.
+- Retile also makes the tiles on the Desktops you can see equal again. Use it to undo your resizing.
+
+### Compatibility
+
+- Validation includes 287 automated tests and a live check of a development build on one display with partly disabled SIP, covering the new shortcuts, dragging the edge between two windows, and Retile. Dragging a corner, an outer edge that snaps back, and an app that refuses to shrink are covered by automated tests only. Not yet checked live: more than one display, and a built ZIP end to end.
+- A tile stops shrinking at its window's minimum size, or at 100 points while Momentum doesn't know that size yet.
+- During a fast drag, the neighboring tile can trail behind the edge. The gap is exact again once you release.
+- Tile sizes are not saved, so tiles are equal again after Momentum restarts.
+- Existing native Desktop API, SIP, and multi-display validation limitations remain unchanged.
+- The downloadable ZIP is a development build for testing, not a notarized installer or a signed Sparkle update.
+
 ## [0.9.0] - 2026-12-30
 
 Early-stage prerelease with a development-signed app ZIP for local testing. It is not Developer ID-signed or notarized; automatic-update delivery is not validated.
