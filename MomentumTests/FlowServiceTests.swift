@@ -259,7 +259,7 @@ struct FlowServiceTests {
         }
         #expect(FlowDuration.allCases.map(\.minutes) == [15, 25, 30, 45, 50, 60, 90])
         #expect(FlowBreakDuration.allCases.map(\.minutes) == [5, 10, 15, 20])
-        #expect(Array(Action.allCases.suffix(2)) == [.toggleFlow, .endFlow])
+        #expect(Array(Action.allCases.drop { $0 != .sendToNextDisplay }.prefix(3)) == [.sendToNextDisplay, .toggleFlow, .endFlow])
         #expect(Action(rawValue: "toggle-flow") == .toggleFlow && Action(rawValue: "end-flow") == .endFlow)
         #expect(Action.toggleFlow.title == "Start or pause Flow" && Action.endFlow.title == "End Flow")
     }

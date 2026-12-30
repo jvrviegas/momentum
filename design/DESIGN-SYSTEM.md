@@ -37,6 +37,8 @@ view first needs it, not before.
 - `dropPlace`, `dropLanding`: the drag overlay (MD-32). A 2 pt accent outline at 60%
   around each place a dragged window can go, and a 25% accent fill (40% with Increase
   Contrast) where it lands. Increase Contrast draws the outlines in the full accent.
+- The outline of the focused window (AI-14) is the one color without a token: the connected
+  app that asks for it chooses the color and width.
 - Never copy or redefine a semantic color (`.secondary`, `.separator`). Every new
   custom color needs light, dark, and Increase Contrast values.
 

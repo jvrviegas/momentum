@@ -15,6 +15,7 @@ final class AutomationServer {
         var isSubscribed = false
         var lastState: AutomationState?
         var reservations: [DisplayID: EdgeReservation] = [:]
+        var outline: OutlineStyle?
 
         init(socket: Int32) {
             self.socket = socket
@@ -151,6 +152,7 @@ final class AutomationServer {
         guard connections.removeValue(forKey: ObjectIdentifier(connection)) != nil else { return }
         connection.source.cancel()
         if !connection.reservations.isEmpty { applyReservations() }
+        if connection.outline != nil { manager.outline = nil }
     }
 
     private func dropDisallowed() {
@@ -179,12 +181,20 @@ final class AutomationServer {
         case .hello:
             greet(connection, id: request.id, version: params.version)
         case .state:
-            succeed(request.id, state, to: connection)
+            Task { [weak self] in
+                guard let self else { return }
+                succeed(request.id, await state(), to: connection)
+            }
         case .subscribe:
-            let state = state
-            connection.isSubscribed = true
-            connection.lastState = state
-            succeed(request.id, state, to: connection)
+            Task { [weak self] in
+                guard let self else { return }
+                let state = await state()
+                connection.isSubscribed = true
+                connection.lastState = state
+                succeed(request.id, state, to: connection)
+                // Something may have changed while reading, before this app counted as subscribed.
+                stateChanged()
+            }
         case .switchDesktop:
             let state = manager.automationState
             guard let number = params.number, (1...9).contains(number) else {
@@ -196,6 +206,16 @@ final class AutomationServer {
                 return
             }
             run(.switchToDesktop(number), id: request.id, for: connection)
+        case .previousDesktop:
+            run(.previousDesktop, id: request.id, for: connection)
+        case .nextDesktop:
+            run(.nextDesktop, id: request.id, for: connection)
+        case .sendToDesktop:
+            guard let number = params.number, (1...9).contains(number) else {
+                fail(request.id, .init(code: .invalidRequest, message: "number must be from 1 to 9."), to: connection)
+                return
+            }
+            run(params.follow == true ? .sendAndFollowToDesktop(number) : .sendToDesktop(number), id: request.id, for: connection)
         case .toggleFloat:
             run(.toggleFloat, id: request.id, for: connection)
         case .retile:
@@ -220,7 +240,31 @@ final class AutomationServer {
             connection.reservations[display, default: .init()][keyPath: edge.reservation] = size
             applyReservations()
             succeed(request.id, AutomationProtocol.Done(), to: connection)
+        case .outline:
+            guard params.color != nil || params.width != nil else {
+                if connection.outline != nil { connection.outline = nil; manager.outline = nil }
+                succeed(request.id, AutomationProtocol.Done(), to: connection)
+                return
+            }
+            guard let color = params.color.flatMap(Self.color), let width = params.width,
+                  AutomationProtocol.outlineRange.contains(width) else {
+                fail(request.id, .init(code: .invalidRequest, message: """
+                    outline needs a color like #7aa2f7 and a width from \(Int(AutomationProtocol.outlineRange.lowerBound)) to \
+                    \(Int(AutomationProtocol.outlineRange.upperBound)) points, or neither to remove it.
+                    """), to: connection)
+                return
+            }
+            // There is one focused window, so the last app that asks outlines it.
+            for other in connections.values { other.outline = nil }
+            connection.outline = OutlineStyle(color: color, width: width)
+            manager.outline = connection.outline
+            succeed(request.id, AutomationProtocol.Done(), to: connection)
         }
+    }
+
+    private static func color(_ text: String) -> UInt32? {
+        guard text.wholeMatch(of: /#[0-9A-Fa-f]{6}/) != nil else { return nil }
+        return UInt32(text.dropFirst(), radix: 16)
     }
 
     private func greet(_ connection: Connection, id: Int, version: Int?) {
@@ -271,8 +315,8 @@ final class AutomationServer {
 
     // MARK: State
 
-    private var state: AutomationState {
-        var state = manager.automationState
+    private func state() async -> AutomationState {
+        var state = await manager.automationStateWithWindows()
         state.keepAwake = keepAwake.isActive
         return state
     }
@@ -284,7 +328,7 @@ final class AutomationServer {
             try? await Task.sleep(for: .milliseconds(50))
             guard let self, !Task.isCancelled else { return }
             publishTask = nil
-            publish(state)
+            publish(await state())
         }
     }
 

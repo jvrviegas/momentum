@@ -14,6 +14,9 @@ enum Action: Hashable, CaseIterable, RawRepresentable, Codable, CodingKeyReprese
     case sendToNextDisplay
     case toggleFlow
     case endFlow
+    case previousDesktop
+    case nextDesktop
+    case sendAndFollowToDesktop(Int)
 
     static var allCases: [Action] {
         Direction.allCases.map(Action.focus)
@@ -23,6 +26,8 @@ enum Action: Hashable, CaseIterable, RawRepresentable, Codable, CodingKeyReprese
             + [.toggleFloat, .retile, .toggleKeepAwake]
             + [.sendToPreviousDisplay, .sendToNextDisplay]
             + [.toggleFlow, .endFlow]
+            + [.previousDesktop, .nextDesktop]
+            + (1...9).map(Action.sendAndFollowToDesktop)
     }
 
     init?(rawValue: String) {
@@ -44,6 +49,9 @@ enum Action: Hashable, CaseIterable, RawRepresentable, Codable, CodingKeyReprese
         case .sendToNextDisplay: "send-to-next-display"
         case .toggleFlow: "toggle-flow"
         case .endFlow: "end-flow"
+        case .previousDesktop: "previous-desktop"
+        case .nextDesktop: "next-desktop"
+        case .sendAndFollowToDesktop(let number): "send-and-follow-to-desktop-\(number)"
         }
     }
 
@@ -60,6 +68,9 @@ enum Action: Hashable, CaseIterable, RawRepresentable, Codable, CodingKeyReprese
         case .sendToNextDisplay: "Send window to next display"
         case .toggleFlow: "Start or pause Flow"
         case .endFlow: "End Flow"
+        case .previousDesktop: "Switch to previous Desktop"
+        case .nextDesktop: "Switch to next Desktop"
+        case .sendAndFollowToDesktop(let number): "Send window to Desktop \(number) and follow"
         }
     }
 }

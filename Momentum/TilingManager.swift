@@ -14,6 +14,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
                 setAside.removeAll(); noRoomMessage = nil
             }
             refresh()
+            updateOutline()
             onStateChange?()
         }
     }
@@ -31,6 +32,11 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     @ObservationIgnored var onStateChange: (() -> Void)?
     /// Space at the edges of displays that connected apps keep free of tiles (AI-09).
     @ObservationIgnored private var reservations: [DisplayID: EdgeReservation] = [:]
+    /// How a connected app wants the focused window outlined, or nil for no outline (AI-14).
+    @ObservationIgnored var outline: OutlineStyle? {
+        didSet { if outline != oldValue { updateOutline() } }
+    }
+    @ObservationIgnored private var outlined: WindowOutline.Target?
 
     @ObservationIgnored private let configStore: ConfigStore
     @ObservationIgnored private let observer = WindowObserver()
@@ -99,7 +105,11 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         await Permissions.waitForAccessibility()
         isTrusted = true
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
-        observer.onEvent = { [weak self] in self?.refresh() }
+        observer.onEvent = { [weak self] in
+            self?.refresh()
+            // A refresh reports the state itself, but there is none while tiling is paused.
+            if self?.isEnabled == false { self?.onStateChange?() }
+        }
         observer.onUserDrag = { [weak self] window, resized in
             self?.trackDrag(of: window.id, isResize: resized)
         }
@@ -124,8 +134,16 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         else { lastDesktopSwitchError = "The Dock couldn't be restarted. Try again or restart it manually." }
     }
 
-    var automationState: AutomationState {
-        AutomationState(inventory: inventoryNow(), tiling: !isTrusted ? .needsPermission : isEnabled ? .active : .paused)
+    /// Without which Desktops have windows, because only `automationStateWithWindows` waits for that.
+    var automationState: AutomationState { automationState(occupied: nil) }
+
+    func automationStateWithWindows() async -> AutomationState {
+        automationState(occupied: await environment.occupiedSpaces())
+    }
+
+    private func automationState(occupied: Set<SpaceID>?) -> AutomationState {
+        AutomationState(inventory: inventoryNow(), tiling: !isTrusted ? .needsPermission : isEnabled ? .active : .paused,
+                        occupied: occupied)
     }
 
     func reserve(_ reservations: [DisplayID: EdgeReservation]) {
@@ -231,7 +249,21 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         for key in visible.keys { apply(key) }
         setAside = setAside.filter { layoutState.trees[$0.key] != nil }
         updateNoRoomMessage(on: visible.keys)
+        updateOutline()
         onStateChange?()
+    }
+
+    /// Outlines the focused window, tiled or floating, while a display shows its Desktop.
+    private func updateOutline() {
+        var target: WindowOutline.Target?
+        if let outline, isEnabled, isTrusted, let window = environment.focusedWindow(), window.isStandard,
+           let space = environment.space(window.id),
+           inventory.topology.eligibleDisplays.contains(where: { $0.activeSpace?.id == space }) {
+            target = .init(window: window.id, space: space, style: outline)
+        }
+        guard target != nil || outlined != nil else { return }
+        outlined = target
+        environment.showOutline(target)
     }
 
     private func deferRefresh() {
@@ -491,7 +523,8 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     func performForApp(_ action: Action) async -> String? {
         guard isTrusted else { return "Momentum needs its tiling permissions." }
         guard !isSuspended, !isRecoveringDock, !isTrackingDrag else { return "Momentum is busy moving a window." }
-        if case .switchToDesktop = action {
+        switch action {
+        case .switchToDesktop, .previousDesktop, .nextDesktop:
             perform(action, isKeyPress: false)
             // macOS's shortcut can be Momentum's too. Sending it then fires that one, which takes over the switch.
             while let task = desktopSwitchTask {
@@ -499,6 +532,13 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
                 if task == desktopSwitchTask { break }
             }
             return lastDesktopSwitchError
+        case .sendToDesktop, .sendAndFollowToDesktop:
+            dismissDesktopMoveError(); dismissDesktopSwitchError()
+            perform(action)
+            await actionTask?.value
+            await moveTask?.value
+            return lastDesktopMoveError ?? lastDesktopSwitchError
+        default: break
         }
         guard isEnabled else { return "Window Tiling is paused." }
         perform(action)
@@ -510,7 +550,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     func perform(_ action: Action, isKeyPress: Bool = true) {
         guard isTrusted, !isSuspended, !isRecoveringDock, !isTrackingDrag else { return }
         switch action {
-        case .switchToDesktop, .toggleKeepAwake, .toggleFlow, .endFlow: break
+        case .switchToDesktop, .previousDesktop, .nextDesktop, .toggleKeepAwake, .toggleFlow, .endFlow: break
         default:
             guard let reload = environment.reload else { break }
             // Act on the windows as they are now, in the order the shortcuts were pressed.
@@ -530,39 +570,13 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     private func performNow(_ action: Action, isKeyPress: Bool) {
         guard isTrusted, !isSuspended, !isRecoveringDock, !isTrackingDrag else { return }
         switch action {
-        case .sendToDesktop(let number): sendToDesktop(number)
+        case .sendToDesktop(let number): sendToDesktop(number, follows: false)
+        case .sendAndFollowToDesktop(let number): sendToDesktop(number, follows: true)
         case .switchToDesktop(let number):
-            cancelAnimations()
-            desktopSwitchTask?.cancel()
-            dismissDesktopSwitchError()
-            desktopSwitchTask = Task { [weak self] in
-                guard let self else { return }
-                let pressed = isKeyPress ? config.bindings[.switchToDesktop(number)] ?? nil : nil
-                var result = await environment.switchDesktop(number, pressed)
-                // After a wake or display change the Dock can ignore Desktop shortcuts until it restarts.
-                // Restarting it restores minimized windows on some macOS builds, so it's the last resort.
-                if result == .timedOut, !Task.isCancelled {
-                    isRecoveringDock = true
-                    let restarted = await environment.restartDock()
-                    isRecoveringDock = false
-                    guard restarted else {
-                        canRecoverDesktopSwitching = true
-                        lastDesktopSwitchError = "The Dock couldn't be restarted. Try again or restart it manually."
-                        return
-                    }
-                    // The key press is long over, so this one always sends the shortcut.
-                    result = await environment.switchDesktop(number, nil)
-                }
-                guard !Task.isCancelled else { return }
-                switch result {
-                case .timedOut:
-                    canRecoverDesktopSwitching = true
-                    lastDesktopSwitchError = "Desktop switching didn't respond, even after restarting the Dock. You can restart it again manually."
-                case .shortcutUnavailable:
-                    lastDesktopSwitchError = "Enable the Switch to Desktop \(number) shortcut in System Settings → Keyboard → Keyboard Shortcuts → Mission Control."
-                case .completed, .unchecked, .cancelled: break
-                }
-            }
+            let pressed = isKeyPress ? config.bindings[.switchToDesktop(number)] ?? nil : nil
+            switchDesktop(pressed: pressed) { number }
+        case .previousDesktop: switchDesktop { [weak self] in await self?.neighborDesktop(.previous) }
+        case .nextDesktop: switchDesktop { [weak self] in await self?.neighborDesktop(.next) }
         case _ where !isEnabled: break
         case .focus(let direction): focus(direction)
         case .move(let direction): swap(direction)
@@ -583,6 +597,59 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         case .sendToPreviousDisplay: sendToDisplay(.previous)
         case .sendToNextDisplay: sendToDisplay(.next)
         }
+    }
+
+    private func switchDesktop(pressed: KeyCombo? = nil, to number: @escaping () async -> Int?) {
+        cancelAnimations()
+        desktopSwitchTask?.cancel()
+        dismissDesktopSwitchError()
+        desktopSwitchTask = Task { [weak self] in
+            guard let number = await number(), !Task.isCancelled else { return }
+            await self?.showDesktop(number, pressed: pressed)
+        }
+    }
+
+    /// The Desktop with a window that comes before or after this one, or nil to stay here.
+    private func neighborDesktop(_ step: DisplayTopology.Step) async -> Int? {
+        guard let occupied = await environment.occupiedSpaces(), !Task.isCancelled else { return nil }
+        guard let desktops = inventoryNow().sharedDesktops else {
+            lastDesktopSwitchError = Self.unknownNumbers
+            return nil
+        }
+        return Spaces.neighbor(step, in: desktops, occupied: occupied)
+    }
+
+    private static let unknownNumbers = "Momentum can't tell how macOS numbers Desktops while each display has its own."
+
+    /// Returns whether macOS switched, or can't tell.
+    @discardableResult
+    private func showDesktop(_ number: Int, pressed: KeyCombo? = nil) async -> Bool {
+        var result = await environment.switchDesktop(number, pressed)
+        // After a wake or display change the Dock can ignore Desktop shortcuts until it restarts.
+        // Restarting it restores minimized windows on some macOS builds, so it's the last resort.
+        if result == .timedOut, !Task.isCancelled {
+            isRecoveringDock = true
+            let restarted = await environment.restartDock()
+            isRecoveringDock = false
+            guard restarted else {
+                canRecoverDesktopSwitching = true
+                lastDesktopSwitchError = "The Dock couldn't be restarted. Try again or restart it manually."
+                return false
+            }
+            // The key press is long over, so this one always sends the shortcut.
+            result = await environment.switchDesktop(number, nil)
+        }
+        guard !Task.isCancelled else { return false }
+        switch result {
+        case .timedOut:
+            canRecoverDesktopSwitching = true
+            lastDesktopSwitchError = "Desktop switching didn't respond, even after restarting the Dock. You can restart it again manually."
+        case .shortcutUnavailable:
+            lastDesktopSwitchError = "Enable the Switch to Desktop \(number) shortcut in System Settings → Keyboard → Keyboard Shortcuts → Mission Control."
+        case .completed, .unchecked: return true
+        case .cancelled: break
+        }
+        return false
     }
 
     private func focus(_ direction: Direction) {
@@ -618,7 +685,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
                             minimums: minimumSizes) { apply(key) }
     }
 
-    private func sendToDesktop(_ number: Int) {
+    private func sendToDesktop(_ number: Int, follows: Bool) {
         let snapshot = inventoryNow()
         guard let window = environment.focusedWindow(), let key = key(for: window, in: snapshot),
               let desktops = snapshot.desktops[key.displayID] else { return }
@@ -629,6 +696,11 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         }
         lastDesktopMoveError = nil
         guard environment.space(window.id) != target else { return }
+        guard !follows || snapshot.sharedDesktops != nil else {
+            lastDesktopMoveError = Self.unknownNumbers
+            environment.reportError()
+            return
+        }
         startMove { [environment] in
             try await environment.moveToSpace(window.id, target)
             try Task.checkCancellation()
@@ -638,7 +710,8 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
                 throw DisplayMover.MoveError.destinationChanged
             }
             guard environment.space(window.id) == target else { throw SpaceMover.MoveError.timedOut }
-            // Remain on the source Desktop; no focus or cursor change.
+            // Unless asked to follow, remain on the source Desktop; no focus or cursor change.
+            if follows, await self.showDesktop(number) { window.focus() }
         }
     }
 

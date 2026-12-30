@@ -155,7 +155,8 @@ struct AutomationTests {
         let reply = try await f.client().request("hello", ["version": 1])
         let result = try #require(reply["result"] as? [String: Any])
         #expect(result["version"] as? Int == 1)
-        #expect(result["methods"] as? [String] == ["hello", "state", "subscribe", "switch-desktop", "toggle-float", "retile", "toggle-keep-awake", "reserve"])
+        #expect(result["methods"] as? [String] == ["hello", "state", "subscribe", "switch-desktop", "previous-desktop", "next-desktop",
+                                                        "send-to-desktop", "toggle-float", "retile", "toggle-keep-awake", "reserve", "outline"])
         #expect(f.questions == ["nc"])
     }
 
@@ -243,6 +244,47 @@ struct AutomationTests {
         #expect((event["data"] as? [String: Any])?["tiling"] as? String == "paused")
         changed = try #require((event["data"] as? [String: Any])?["displays"] as? [[String: Any]])
         #expect(changed.count == 2)
+    }
+
+    @Test func theStateSaysWhichDesktopsHaveWindows() async throws {
+        let f = AutomationFixture(); defer { f.cleanup() }
+        func occupied(_ message: [String: Any]?) -> [Any]? {
+            (message?["displays"] as? [[String: Any]])?.compactMap { $0["occupiedDesktops"] }
+        }
+        f.tiling.occupied = [11]
+        let client = try await f.greetedClient()
+        #expect(occupied(try await client.request("state")["result"] as? [String: Any]) as? [[Int]] == [[2], []])
+        _ = try await client.request("subscribe")
+        f.tiling.windows = [FakeTilingWindow(1, CGRect(x: 0, y: 30, width: 400, height: 300), space: 10)]
+        f.manager.retile()
+        #expect(occupied(try await client.next()?["data"] as? [String: Any]) as? [[Int]] == [[1, 2], []])
+        f.tiling.occupied = nil
+        #expect(occupied(try await client.request("state")["result"] as? [String: Any])?.allSatisfy { $0 is NSNull } == true)
+    }
+
+    @Test func theNearestDesktopsAndSendingAreCommandsToo() async throws {
+        let f = AutomationFixture(); defer { f.cleanup() }
+        f.tiling.oneDisplay(desktops: [10, 11, 12, 13], showing: 11)
+        f.tiling.occupied = [10, 13]
+        f.tiling.windows = [FakeTilingWindow(1, CGRect(x: 0, y: 30, width: 400, height: 300), space: 11)]
+        f.tiling.focusedID = 1
+        let client = try await f.greetedClient()
+        #expect(try await client.request("next-desktop")["result"] != nil)
+        #expect(try await client.request("previous-desktop")["result"] != nil)
+        #expect(f.tiling.switchNumbers == [4, 1])
+        #expect(try await client.request("send-to-desktop", ["number": 3])["result"] != nil)
+        #expect(f.tiling.moves.last?.1 == 12 && f.tiling.switchNumbers == [4, 1])
+        f.tiling.windows[0].space = 11
+        // Sending works while tiling is paused, as its shortcut does.
+        f.manager.isEnabled = false
+        #expect(try await client.request("send-to-desktop", ["number": 1, "follow": true])["result"] != nil)
+        #expect(f.tiling.moves.last?.1 == 10 && f.tiling.switchNumbers == [4, 1, 1])
+        #expect(code(try await client.request("send-to-desktop", ["number": 0])) == "invalid-request")
+        #expect(code(try await client.request("send-to-desktop")) == "invalid-request")
+        f.tiling.windows[0].space = 11
+        #expect(code(try await client.request("send-to-desktop", ["number": 5])) == "unavailable")
+        f.tiling.switchResults = [.shortcutUnavailable]
+        #expect(code(try await client.request("send-to-desktop", ["number": 4, "follow": true])) == "unavailable")
     }
 
     @Test func unknownStateIsAnExplicitNull() throws {
@@ -431,6 +473,28 @@ struct AutomationTests {
             try await client.send(String(decoding: line, as: UTF8.self))
             #expect(code(try await client.next()) == "invalid-request")
         }
+    }
+
+    @Test func anAppOutlinesTheFocusedWindowUntilItDisconnects() async throws {
+        let f = AutomationFixture(); defer { f.cleanup() }
+        f.tiling.windows = [FakeTilingWindow(1, CGRect(x: 0, y: 30, width: 400, height: 300), space: 10)]
+        f.tiling.focusedID = 1
+        f.manager.retile()
+        let first = try await f.greetedClient(), second = try await f.greetedClient()
+        #expect(try await first.request("outline", ["color": "#7aa2f7", "width": 2])["result"] != nil)
+        #expect(f.manager.outline == OutlineStyle(color: 0x7aa2f7, width: 2))
+        // The last app that asked has it, so the first one can't remove it.
+        #expect(try await second.request("outline", ["color": "#FF0000", "width": 3])["result"] != nil)
+        #expect(try await first.request("outline")["result"] != nil)
+        #expect(f.manager.outline == OutlineStyle(color: 0xFF0000, width: 3))
+        for bad: [String: Any] in [["color": "#7aa2f7"], ["width": 2], ["color": "red", "width": 2], ["color": "#7aa2f7", "width": 0],
+                                   ["color": "#7aa2f7", "width": 9], ["color": "#+aa2f7", "width": 2]] {
+            #expect(code(try await second.request("outline", bad)) == "invalid-request")
+        }
+        #expect(f.tiling.outlines.last??.style.width == 3)
+        second.crash()
+        #expect(await eventually { f.manager.outline == nil })
+        #expect(f.tiling.outlines.last == .some(nil))
     }
 
     @Test func onlyThisUserCanReachTheSocketAndStoppingRemovesIt() throws {
