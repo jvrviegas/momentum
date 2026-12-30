@@ -1,6 +1,6 @@
 # Functional Spec: Automation interface
 
-> Layer 2 behavior, released in the 0.8.0 prerelease. AI-11 to AI-14 are not released yet. Update this file with any behavior change.
+> Layer 2 behavior, released in the 0.8.0 prerelease, with AI-11 to AI-14 added in 0.9.0. Update this file with any behavior change.
 
 | | |
 |---|---|

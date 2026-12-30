@@ -2,6 +2,27 @@
 
 Notable changes to Momentum are documented here. Versions follow Semantic Versioning; `0.x` releases are early-stage and may change before stabilization.
 
+## [0.9.0] - 2026-12-30
+
+Early-stage prerelease with a development-signed app ZIP for local testing. It is not Developer ID-signed or notarized; automatic-update delivery is not validated.
+
+### Added
+
+- Previous and Next Desktop switch to the nearest Desktop that has a window, skip the empty ones and wrap around at the ends.
+- Send to Desktop N and follow sends the focused window to a Desktop, then switches there and keeps the window focused. The existing Send to Desktop N still leaves you where you are.
+- These shortcuts are unbound until you set them in Settings › Keyboard Shortcuts › Desktops, so none of your current shortcuts change. Like the other switching shortcuts, they need macOS's "Switch to Desktop N" shortcuts turned on.
+- Connected apps can run these actions, send the focused window to a Desktop with or without following it, and see which Desktops have windows. A status bar can use that to leave out the empty ones.
+- A connected app can have Momentum outline the focused window in a color and width the app chooses. The outline goes when the app removes it, disconnects, quits or crashes. `docs/spec/automation.md` describes the new commands.
+
+### Compatibility
+
+- Validation includes 274 automated tests and a live check of a development build on one display with 8 Desktops and partly disabled SIP, covering the new actions, the list of Desktops with windows and the outline. Not yet checked live: more than one display, starting from a fullscreen window, the outline while dragging a window with the mouse, and a built ZIP end to end.
+- When each display has its own Desktops, Previous and Next Desktop and Send to Desktop N and follow show an error and do nothing, because how macOS numbers Desktops across displays isn't verified.
+- Previous and Next Desktop skip Desktops past 9, because macOS has no shortcut for them.
+- The outline uses two more private macOS functions, which may stop working after a system update.
+- Existing native Desktop API, SIP, and multi-display validation limitations remain unchanged.
+- The downloadable ZIP is a development build for testing, not a notarized installer or a signed Sparkle update.
+
 ## [0.8.0] - 2026-12-30
 
 Early-stage prerelease with a development-signed app ZIP for local testing. It is not Developer ID-signed or notarized; automatic-update delivery is not validated.
