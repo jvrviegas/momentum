@@ -64,6 +64,33 @@ CFArrayRef MomentumCopyManagedDisplaySpaces(CGSConnectionID connection) {
     return copyDisplays ? copyDisplays(connection) : NULL;
 }
 
+double MomentumWindowCornerRadius(CGSConnectionID connection, CGWindowID windowID) {
+    typedef CFTypeRef (*Query)(CGSConnectionID, CFArrayRef, int);
+    typedef CFTypeRef (*Result)(CFTypeRef);
+    typedef bool (*Advance)(CFTypeRef);
+    typedef CFArrayRef (*Radii)(CFTypeRef);
+    static Query query;
+    static Result result;
+    static Advance advance;
+    static Radii radii;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
+        if (!handle) return;
+        query = (Query)dlsym(handle, "SLSWindowQueryWindows");
+        result = (Result)dlsym(handle, "SLSWindowQueryResultCopyWindows");
+        advance = (Advance)dlsym(handle, "SLSWindowIteratorAdvance");
+        radii = (Radii)dlsym(handle, "SLSWindowIteratorGetCornerRadii");
+    });
+    if (!query || !result || !advance || !radii) return -1;
+    id answer = CFBridgingRelease(query(connection, (__bridge CFArrayRef)@[@(windowID)], 1));
+    if (!answer) return -1;
+    id iterator = CFBridgingRelease(result((__bridge CFTypeRef)answer));
+    if (!iterator || !advance((__bridge CFTypeRef)iterator)) return -1;
+    NSArray<NSNumber *> *corners = CFBridgingRelease(radii((__bridge CFTypeRef)iterator));
+    return corners.count ? corners.firstObject.doubleValue : -1;
+}
+
 typedef int64_t (*PerformOperation)(void *);
 
 static PerformOperation NativeMoveOperation(void) {

@@ -1,11 +1,11 @@
 # Functional Spec: Automation interface
 
-> Layer 2 behavior, released in the 0.8.0 prerelease. Update this file with any behavior change.
+> Layer 2 behavior, released in the 0.8.0 prerelease. AI-11 to AI-14 are not released yet. Update this file with any behavior change.
 
 | | |
 |---|---|
 | **Area owner** | João |
-| **Verification** | 2026-12-28: automated tests with `nc` as a separate client process, including a denied, a crashed and an endless client. 2026-12-28: a live check on one display with 8 Desktops and partly disabled SIP covered the alert, state, events, Desktop switching, floating, retiling and edge reservations, including a crashed app. It found `switch-desktop` replying too early when Momentum and macOS share a shortcut; after the fix, a second run confirmed the reply comes once macOS has switched. Not yet run with more than one display. `toggle-keep-awake` and `keepAwake` are covered by automated tests only |
+| **Verification** | 2026-12-28: automated tests with `nc` as a separate client process, including a denied, a crashed and an endless client. 2026-12-28: a live check on one display with 8 Desktops and partly disabled SIP covered the alert, state, events, Desktop switching, floating, retiling and edge reservations, including a crashed app. It found `switch-desktop` replying too early when Momentum and macOS share a shortcut; after the fix, a second run confirmed the reply comes once macOS has switched. Not yet run with more than one display. `toggle-keep-awake` and `keepAwake` are covered by automated tests only. 2026-12-30: 274 automated tests and a live check of AI-11 to AI-14 on one display with 8 Desktops and partly disabled SIP |
 
 ## Overview
 
@@ -18,8 +18,8 @@ Momentum listens on `~/Library/Application Support/Momentum/automation.sock`. Se
 ```console
 $ (echo '{"id":1,"method":"hello","params":{"version":1}}'; sleep 60; echo '{"id":2,"method":"state"}'; sleep 1) \
     | nc -U ~/Library/Application\ Support/Momentum/automation.sock
-{"id":1,"result":{"version":1,"momentum":"0.7.6","methods":["hello","state","subscribe","switch-desktop","toggle-float","retile","toggle-keep-awake","reserve"]}}
-{"id":2,"result":{"tiling":"active","keepAwake":false,"displays":[{"id":1,"x":0,"y":0,"width":1512,"height":982,"showing":"desktop","desktopCount":4,"activeDesktop":2,"firstDesktopNumber":1}]}}
+{"id":1,"result":{"version":1,"momentum":"0.7.6","methods":["hello","state","subscribe","switch-desktop","previous-desktop","next-desktop","send-to-desktop","toggle-float","retile","toggle-keep-awake","reserve","outline"]}}
+{"id":2,"result":{"tiling":"active","keepAwake":false,"displays":[{"id":1,"x":0,"y":0,"width":1512,"height":982,"showing":"desktop","desktopCount":4,"activeDesktop":2,"firstDesktopNumber":1,"occupiedDesktops":[1,2,4]}]}}
 ```
 
 The pause leaves time to answer Momentum's question the first time. Allowing `nc` allows every script that uses it, so remove it again after trying this.
@@ -32,10 +32,13 @@ The pause leaves time to answer Momentum's question the first time. Allowing `nc
 | `state` | | The state |
 | `subscribe` | | The state, then events |
 | `switch-desktop` | `number` (1–9, as macOS numbers Desktops) | `{}` |
+| `previous-desktop`, `next-desktop` | | `{}`. The nearest Desktop with a window |
+| `send-to-desktop` | `number` (1–9, on the window's display), `follow` (false when left out) | `{}`. Acts on the focused window |
 | `toggle-float` | | `{}`. Acts on the focused window |
 | `retile` | | `{}` |
 | `toggle-keep-awake` | | `{}`. Starts with the remembered duration and mode, or stops |
 | `reserve` | `display`, `edge` (`top`, `bottom`, `left`, `right`), `size` (0–200 points) | `{}` |
+| `outline` | `color` (like `#7aa2f7`, sRGB) and `width` (1–8 points), or neither to remove it | `{}`. Outlines the focused window |
 
 A reply has the request's `id` and either `result` or `error`. An error has a `code` and a `message` for people:
 
@@ -61,6 +64,7 @@ An event looks like `{"event":"state","data":{…}}` and holds the whole state.
 | `displays[].desktopCount` | How many Desktops the display has, or null when unknown |
 | `displays[].activeDesktop` | Which one it shows, from 1, or null in fullscreen and when unknown |
 | `displays[].firstDesktopNumber` | What to add to `activeDesktop - 1` to get macOS's number for `switch-desktop`, or null when unknown |
+| `displays[].occupiedDesktops` | Which of its Desktops have windows, counted like `activeDesktop`, or null when unknown |
 
 ## Behaviors
 
@@ -74,6 +78,10 @@ An event looks like `{"event":"state","data":{…}}` and holds the whole state.
 - **AI-08.** When an app sends a command, it runs the same action as the shortcut. `switch-desktop` replies once macOS shows another Desktop or Momentum gives up, and always sends macOS's shortcut because no key was pressed. Read the state for the outcome. A `number` known not to exist is refused. `toggle-keep-awake` works without tiling permissions, and is `unavailable` with Keep Awake's own message when macOS refuses.
 - **AI-09.** When an app reserves space at an edge, tiles stay out of it and keep the user's padding on every side. The size counts from the display's own edge, so space the menu bar or Dock already takes isn't added twice. When several apps reserve the same edge, the largest size counts. The space is freed when the app sends size 0, disconnects, quits or crashes, and when the display disconnects.
 - **AI-10.** When an app stops reading its messages or sends more than 64 KB without a line break, Momentum disconnects it.
+- **AI-11.** When an app reads the state, a Desktop counts as occupied while it has a window of an app with a Dock icon. Hidden, minimized and closed windows don't count, and neither does a window that is on every Desktop. Without tiling permissions, `occupiedDesktops` is null. A window that opens, closes or moves on a Desktop that isn't showing can show up only with the next change.
+- **AI-12.** When an app sends `previous-desktop` or `next-desktop`, it runs the same action as the shortcut (MD-36) and replies like `switch-desktop`. With no other occupied Desktop, it does nothing and succeeds.
+- **AI-13.** When an app sends `send-to-desktop`, it runs the same action as the shortcut, and replies once macOS confirmed the move and, with `follow`, the switch (MD-12, MD-35). It works while tiling is paused.
+- **AI-14.** When an app sends `outline`, Momentum outlines the focused window, tiled or floating, just outside its edge and with its corners. The outline moves with the window one display refresh behind it, lets clicks through, and hides in Mission Control, in fullscreen and while tiling is paused. There is one outline: when another app asks, its own replaces it. It goes when the app removes it, disconnects, quits or crashes.
 
 ## Why not XPC
 

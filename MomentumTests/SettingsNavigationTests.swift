@@ -21,7 +21,7 @@ struct SettingsNavigationTests {
         #expect(Set(grouped).count == grouped.count)
         #expect(SettingsShortcutGroup.focus.actions == Direction.allCases.map(Action.focus))
         #expect(SettingsShortcutGroup.move.actions == Direction.allCases.map(Action.move))
-        #expect(SettingsShortcutGroup.desktops.actions.count == 18)
+        #expect(SettingsShortcutGroup.desktops.actions.count == 29)
         #expect(SettingsShortcutGroup.displays.actions == [.sendToPreviousDisplay, .sendToNextDisplay])
         #expect(SettingsShortcutGroup.other.actions.contains(.toggleKeepAwake))
     }

@@ -48,6 +48,8 @@ struct TilingEnvironment {
     var space: (WindowID) -> SpaceID?
     /// The same as `space` for several windows, without waiting on the main thread.
     var spaces: ([WindowID]) async -> [WindowID: SpaceID]
+    /// The Spaces that have windows, or nil when that can't be told.
+    var occupiedSpaces: () async -> Set<SpaceID>?
     var existingWindowIDs: () -> Set<WindowID>?
     /// Whether WindowServer draws the window. An app that closes a window by hiding it leaves it on its Desktop.
     var isOrderedIn: (WindowID) -> Bool = { _ in true }
@@ -67,9 +69,12 @@ struct TilingEnvironment {
     var reload: (() async -> Void)? = nil
     /// Shows where a dragged window can go; nil hides it.
     var showDropTargets: (DropTargets?) -> Void = { _ in }
+    /// Outlines a window and follows it; nil removes the outline.
+    var showOutline: (WindowOutline.Target?) -> Void = { _ in }
 
     static func native(observer: WindowObserver) -> Self {
-        let overlay = DropTargetOverlay()
+        let overlay = DropTargetOverlay(), outline = WindowOutline()
+        observer.onFrameChange = { outline.follow() }
         return Self(inventory: { Spaces.displayInventory() },
              display: { Spaces.display($0) },
              windows: { observer.windows.map { .native($0, queues: observer.queues) } },
@@ -80,6 +85,7 @@ struct TilingEnvironment {
              },
              space: { Spaces.space(for: $0) },
              spaces: { await Spaces.spaces(for: $0) },
+             occupiedSpaces: { await Spaces.occupied(by: observer.watchedApps) },
              existingWindowIDs: {
                  guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
                      as? [[String: Any]] else { return nil }
@@ -106,7 +112,8 @@ struct TilingEnvironment {
              wait: { try await Task.sleep(for: .milliseconds(20)) },
              reportError: { NSSound.beep() },
              reload: { await observer.reload() },
-             showDropTargets: { overlay.show($0) })
+             showDropTargets: { overlay.show($0) },
+             showOutline: { outline.show($0) })
     }
 }
 

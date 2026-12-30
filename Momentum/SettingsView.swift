@@ -50,7 +50,7 @@ enum SettingsShortcutGroup: String, CaseIterable, Identifiable {
             switch action {
             case .focus: self == .focus
             case .move: self == .move
-            case .sendToDesktop, .switchToDesktop: self == .desktops
+            case .sendToDesktop, .switchToDesktop, .previousDesktop, .nextDesktop, .sendAndFollowToDesktop: self == .desktops
             case .sendToPreviousDisplay, .sendToNextDisplay: self == .displays
             case .toggleFloat, .retile, .toggleKeepAwake, .toggleFlow, .endFlow: self == .other
             }
@@ -244,6 +244,8 @@ struct SettingsView: View {
                 DisclosureGroup("Desktop behavior & limitations") {
                     Text("""
                         Send to Desktop N uses the Nth normal Desktop on the focused window’s display, without switching Desktops or moving the cursor. This per-display order may differ from macOS’s global Desktop shortcut labels.
+
+                        Send to Desktop N and follow then switches to that Desktop. Previous and next Desktop skip Desktops without windows. Both need displays that share the same Desktops, or a single display, and are unbound by default.
 
                         Previous/next-display shortcuts are unbound by default. They wrap through normal Desktop displays in physical order and follow the moved window. Fullscreen destinations are skipped.
 

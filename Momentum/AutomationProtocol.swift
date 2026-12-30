@@ -6,14 +6,19 @@ enum AutomationProtocol {
     static let version = 1
     /// The largest space a connected app can reserve at one edge, in points.
     static let reservationRange: ClosedRange<Double> = 0...200
+    /// How wide an outline a connected app can ask for, in points.
+    static let outlineRange: ClosedRange<Double> = 1...8
 
     enum Method: String, CaseIterable {
         case hello, state, subscribe
         case switchDesktop = "switch-desktop"
+        case previousDesktop = "previous-desktop"
+        case nextDesktop = "next-desktop"
+        case sendToDesktop = "send-to-desktop"
         case toggleFloat = "toggle-float"
         case retile
         case toggleKeepAwake = "toggle-keep-awake"
-        case reserve
+        case reserve, outline
     }
 
     enum Edge: String, Decodable {
@@ -38,9 +43,12 @@ enum AutomationProtocol {
     struct Params: Decodable {
         var version: Int?
         var number: Int?
+        var follow: Bool?
         var display: DisplayID?
         var edge: Edge?
         var size: Double?
+        var color: String?
+        var width: Double?
     }
 
     struct Failure: Error, Encodable {
@@ -95,9 +103,11 @@ struct AutomationState: Encodable, Equatable {
         let activeDesktop: Int?
         /// The number macOS gives this display's first Desktop, which `switch-desktop` counts from.
         let firstDesktopNumber: Int?
+        /// Which of this display's Desktops have windows, counted like `activeDesktop`.
+        let occupiedDesktops: [Int]?
 
         private enum CodingKeys: CodingKey {
-            case id, x, y, width, height, showing, desktopCount, activeDesktop, firstDesktopNumber
+            case id, x, y, width, height, showing, desktopCount, activeDesktop, firstDesktopNumber, occupiedDesktops
         }
 
         func encode(to encoder: Encoder) throws {
@@ -112,6 +122,7 @@ struct AutomationState: Encodable, Equatable {
             try container.encode(desktopCount, forKey: .desktopCount)
             try container.encode(activeDesktop, forKey: .activeDesktop)
             try container.encode(firstDesktopNumber, forKey: .firstDesktopNumber)
+            try container.encode(occupiedDesktops, forKey: .occupiedDesktops)
         }
     }
 
@@ -120,11 +131,9 @@ struct AutomationState: Encodable, Equatable {
     var keepAwake = false
     let displays: [Display]
 
-    init(inventory: Spaces.DisplayInventory, tiling: Tiling) {
+    init(inventory: Spaces.DisplayInventory, tiling: Tiling, occupied: Set<SpaceID>?) {
         self.tiling = tiling
-        let lists = inventory.topology.displays.map { inventory.desktops[$0.id]?.desktopSpaces }
-        // How macOS numbers Desktops across displays that each have their own isn't verified.
-        let isOneList = !lists.contains(nil) && Set(lists).count == 1
+        let firstNumber = inventory.sharedDesktops == nil ? nil : 1
         displays = inventory.topology.displays.map { display in
             let desktops = inventory.desktops[display.id]?.desktopSpaces
             let showing: Showing = switch display.activeSpace?.kind {
@@ -132,9 +141,12 @@ struct AutomationState: Encodable, Equatable {
             case .fullscreen: .fullscreen
             case .unknown, nil: .unknown
             }
+            let withWindows = occupied.flatMap { occupied in
+                desktops?.enumerated().filter { occupied.contains($0.element) }.map { $0.offset + 1 }
+            }
             return Display(id: display.id, frame: display.frame, showing: showing, desktopCount: desktops?.count,
                            activeDesktop: display.activeSpace.flatMap { desktops?.firstIndex(of: $0.id) }.map { $0 + 1 },
-                           firstDesktopNumber: isOneList ? 1 : nil)
+                           firstDesktopNumber: firstNumber, occupiedDesktops: withWindows)
         }
     }
 }

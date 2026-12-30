@@ -17,8 +17,13 @@ uint64_t CGSManagedDisplayGetCurrentSpace(CGSConnectionID connection, CFStringRe
 CFArrayRef _Nullable CGSCopySpacesForWindows(CGSConnectionID connection, int mask, CFArrayRef windowIDs) CF_RETURNS_RETAINED;
 /// Returns 0 on success; `orderedIn` is false for a window that is hidden, minimized, or closed without being destroyed.
 int CGSWindowIsOrderedIn(CGSConnectionID connection, CGWindowID windowID, bool *orderedIn);
+/// Returns 0 on success. Much faster than asking for the window's description.
+int CGSGetWindowBounds(CGSConnectionID connection, CGWindowID windowID, CGRect *bounds);
 
 CFArrayRef _Nullable MomentumCopyManagedDisplaySpaces(CGSConnectionID connection) CF_RETURNS_RETAINED;
+
+/// The radius of the window's corners, or a negative number when macOS doesn't say.
+double MomentumWindowCornerRadius(CGSConnectionID connection, CGWindowID windowID);
 
 /// Submits a native move if the private operation is available. Does not imply completion.
 BOOL MomentumRequestNativeSpaceMove(CGWindowID windowID, uint64_t spaceID);

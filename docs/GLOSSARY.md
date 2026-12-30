@@ -40,5 +40,7 @@ warmer when a session finishes.
 | Minimum size | The smallest size an app allows for one of its windows | min size, size limit, minimum dimensions |
 | Focus (left, right, up, down) | Move keyboard focus to the neighboring window. Used only for windows, never for Flow | select, activate |
 | Desktop | A native macOS Desktop | Space, workspace |
+| Follow | Switch to the Desktop a window was just sent to | go with, jump |
+| Outline | The line a connected app has Momentum draw around the focused window | border, ring, highlight |
 | Display | A connected screen | monitor, screen |
 | Connected app | Another app that asked to control Momentum | client, integration, plugin |

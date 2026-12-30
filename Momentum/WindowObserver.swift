@@ -10,6 +10,8 @@ final class WindowObserver {
     var onEvent: (() -> Void)?
     /// Called for each step of the user moving or resizing a window with the mouse; the flag is true for resize steps.
     var onUserDrag: ((AXWindow, _ isResize: Bool) -> Void)?
+    /// Called when any window reports that it moved or resized, whoever did it.
+    var onFrameChange: (() -> Void)?
     let queues = AXQueues()
 
     /// One window as last read from its app.
@@ -94,6 +96,9 @@ final class WindowObserver {
 
     /// All windows of observed apps as of the last `reload()`. AX only reports windows on the currently visible Spaces.
     var windows: [WindowState] { apps.values.flatMap(\.windows) }
+
+    /// Every regular app, once `start()` ran.
+    var watchedApps: Set<pid_t> { Set(observers.keys) }
 
     func focusedWindow(in pid: pid_t) -> WindowState? {
         guard let app = apps[pid], let id = app.focused else { return nil }
@@ -293,6 +298,7 @@ final class WindowObserver {
         AXUIElementGetPid(element, &pid)
         switch notification {
         case kAXWindowMovedNotification, kAXWindowResizedNotification:
+            onFrameChange?()
             // Our own frame changes also send these; only mouse-driven ones matter. macOS reports a drag
             // only about every 110 ms, plus once just after release, so a quick drag shows up only then.
             let released = CACurrentMediaTime() - leftMouseUp

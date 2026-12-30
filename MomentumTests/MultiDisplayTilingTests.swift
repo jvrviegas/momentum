@@ -60,11 +60,14 @@ final class TilingFixture {
     var onWait: (() -> Void)?
     var switchResults: [SpaceMover.SwitchResult] = []
     var switches = 0
+    var switchNumbers: [Int] = []
     var switchPresses: [KeyCombo?] = []
     var dockRestarts = 0
     var restartsDock = true
     var onDockRestart: (() -> Void)?
     var errors = 0
+    /// Desktops with windows of apps that Accessibility doesn't list; the fixture's own windows count too.
+    var occupied: Set<SpaceID>? = []
     var time = 0.0
     var reduceMotion = false
     var mouse = false
@@ -73,6 +76,7 @@ final class TilingFixture {
     var invalidated: [DisplayID] = []
     var provideLinks = false
     var dropTargets: [DropTargets?] = []
+    var outlines: [WindowOutline.Target?] = []
 
     init(shared: Bool = false) {
         let a = DisplayTopology.Display(id: 1, frame: CGRect(x: 0, y: 0, width: 1000, height: 800),
@@ -97,6 +101,7 @@ final class TilingFixture {
               spaces: { ids in
                   Dictionary(uniqueKeysWithValues: ids.compactMap { id in self.windows.first { $0.id == id }.map { (id, $0.space) } })
               },
+              occupiedSpaces: { self.occupied.map { $0.union(self.windows.filter(\.orderedIn).map(\.space)) } },
               existingWindowIDs: { self.windowListings += 1; return Set(self.windows.map(\.id)) },
               isOrderedIn: { id in self.windows.first { $0.id == id }?.orderedIn ?? false },
               serverFrame: { id in self.windows.first { $0.id == id }?.serverFrame },
@@ -106,8 +111,9 @@ final class TilingFixture {
                   self.windows.first { $0.id == id }?.space = space
                   self.onMove?()
               },
-              switchDesktop: { _, pressed in
+              switchDesktop: { number, pressed in
                   self.switches += 1
+                  self.switchNumbers.append(number)
                   self.switchPresses.append(pressed)
                   return self.switchResults.isEmpty ? .completed : self.switchResults.removeFirst()
               },
@@ -121,10 +127,19 @@ final class TilingFixture {
               },
               wait: { self.onWait?(); self.time += 0.02; await Task.yield() },
               reportError: { self.errors += 1 },
-              showDropTargets: { self.dropTargets.append($0) })
+              showDropTargets: { self.dropTargets.append($0) },
+              showOutline: { self.outlines.append($0) })
     }
     func manager(trusted: Bool = true) -> TilingManager {
         TilingManager(configStore: config.store, environment: environment, initiallyTrusted: trusted)
+    }
+    /// Only the first display, as on a Mac without a second one.
+    func oneDisplay(desktops: [SpaceID], showing: SpaceID) {
+        display(1, space: showing)
+        let display = displayInventory.topology.displays[0]
+        displayInventory = .init(topology: .init(displays: [display]), desktops: [
+            1: .init(identifier: "a", activeSpace: display.activeSpace, desktopSpaces: desktops, position: desktops.firstIndex(of: showing))
+        ])
     }
     func display(_ id: DisplayID, space: SpaceID? = nil, kind: DisplayTopology.SpaceKind = .normal) {
         let displays = displayInventory.topology.displays.map { old in
