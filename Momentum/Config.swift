@@ -17,6 +17,8 @@ enum Action: Hashable, CaseIterable, RawRepresentable, Codable, CodingKeyReprese
     case previousDesktop
     case nextDesktop
     case sendAndFollowToDesktop(Int)
+    case moveDivider(Direction)
+    case rotateSplit
 
     static var allCases: [Action] {
         Direction.allCases.map(Action.focus)
@@ -28,6 +30,7 @@ enum Action: Hashable, CaseIterable, RawRepresentable, Codable, CodingKeyReprese
             + [.toggleFlow, .endFlow]
             + [.previousDesktop, .nextDesktop]
             + (1...9).map(Action.sendAndFollowToDesktop)
+            + Direction.allCases.map(Action.moveDivider) + [.rotateSplit]
     }
 
     init?(rawValue: String) {
@@ -52,6 +55,8 @@ enum Action: Hashable, CaseIterable, RawRepresentable, Codable, CodingKeyReprese
         case .previousDesktop: "previous-desktop"
         case .nextDesktop: "next-desktop"
         case .sendAndFollowToDesktop(let number): "send-and-follow-to-desktop-\(number)"
+        case .moveDivider(let direction): "move-divider-\(direction.rawValue)"
+        case .rotateSplit: "rotate-split"
         }
     }
 
@@ -71,6 +76,8 @@ enum Action: Hashable, CaseIterable, RawRepresentable, Codable, CodingKeyReprese
         case .previousDesktop: "Switch to previous Desktop"
         case .nextDesktop: "Switch to next Desktop"
         case .sendAndFollowToDesktop(let number): "Send window to Desktop \(number) and follow"
+        case .moveDivider(let direction): "Move divider \(direction.rawValue)"
+        case .rotateSplit: "Rotate split"
         }
     }
 }

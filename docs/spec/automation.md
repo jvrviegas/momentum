@@ -1,6 +1,6 @@
 # Functional Spec: Automation interface
 
-> Layer 2 behavior, released in the 0.8.0 prerelease, with AI-11 to AI-14 added in 0.9.0. Update this file with any behavior change.
+> Layer 2 behavior, released in the 0.8.0 prerelease, with AI-11 to AI-14 added in 0.9.0. AI-15 is not released yet. Update this file with any behavior change.
 
 | | |
 |---|---|
@@ -18,7 +18,7 @@ Momentum listens on `~/Library/Application Support/Momentum/automation.sock`. Se
 ```console
 $ (echo '{"id":1,"method":"hello","params":{"version":1}}'; sleep 60; echo '{"id":2,"method":"state"}'; sleep 1) \
     | nc -U ~/Library/Application\ Support/Momentum/automation.sock
-{"id":1,"result":{"version":1,"momentum":"0.7.6","methods":["hello","state","subscribe","switch-desktop","previous-desktop","next-desktop","send-to-desktop","toggle-float","retile","toggle-keep-awake","reserve","outline"]}}
+{"id":1,"result":{"version":1,"momentum":"0.7.6","methods":["hello","state","subscribe","switch-desktop","previous-desktop","next-desktop","send-to-desktop","toggle-float","move-divider","rotate-split","retile","toggle-keep-awake","reserve","outline"]}}
 {"id":2,"result":{"tiling":"active","keepAwake":false,"displays":[{"id":1,"x":0,"y":0,"width":1512,"height":982,"showing":"desktop","desktopCount":4,"activeDesktop":2,"firstDesktopNumber":1,"occupiedDesktops":[1,2,4]}]}}
 ```
 
@@ -35,6 +35,8 @@ The pause leaves time to answer Momentum's question the first time. Allowing `nc
 | `previous-desktop`, `next-desktop` | | `{}`. The nearest Desktop with a window |
 | `send-to-desktop` | `number` (1–9, on the window's display), `follow` (false when left out) | `{}`. Acts on the focused window |
 | `toggle-float` | | `{}`. Acts on the focused window |
+| `move-divider` | `direction` (`left`, `right`, `up`, `down`) | `{}`. Resizes the focused window's tile |
+| `rotate-split` | | `{}`. Acts on the focused window |
 | `retile` | | `{}` |
 | `toggle-keep-awake` | | `{}`. Starts with the remembered duration and mode, or stops |
 | `reserve` | `display`, `edge` (`top`, `bottom`, `left`, `right`), `size` (0–200 points) | `{}` |
@@ -82,6 +84,7 @@ An event looks like `{"event":"state","data":{…}}` and holds the whole state.
 - **AI-12.** When an app sends `previous-desktop` or `next-desktop`, it runs the same action as the shortcut (MD-36) and replies like `switch-desktop`. With no other occupied Desktop, it does nothing and succeeds.
 - **AI-13.** When an app sends `send-to-desktop`, it runs the same action as the shortcut, and replies once macOS confirmed the move and, with `follow`, the switch (MD-12, MD-35). It works while tiling is paused.
 - **AI-14.** When an app sends `outline`, Momentum outlines the focused window, tiled or floating, just outside its edge and with its corners. The outline moves with the window one display refresh behind it, lets clicks through, and hides in Mission Control, in fullscreen and while tiling is paused. There is one outline: when another app asks, its own replaces it. It goes when the app removes it, disconnects, quits or crashes.
+- **AI-15.** When an app sends `move-divider` or `rotate-split`, it runs the same action as the shortcut (MD-38, MD-40). It succeeds even when there is nothing to move or rotate.
 
 ## Why not XPC
 

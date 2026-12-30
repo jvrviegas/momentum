@@ -19,7 +19,8 @@ struct BSPTree: Equatable {
 
     indirect enum Node: Equatable {
         case leaf(WindowID)
-        case split(Axis, Node, Node)
+        /// The number is the first child's share of the space, half in a new split.
+        case split(Axis, CGFloat, Node, Node)
     }
 
     private(set) var root: Node?
@@ -51,7 +52,7 @@ struct BSPTree: Equatable {
         guard let target = focused.flatMap({ contains($0) ? $0 : nil }) ?? windows.last else { return }
         let frame = layout(in: bounds, gap: 0)[target] ?? bounds
         let axis: Axis = frame.width >= frame.height ? .horizontal : .vertical
-        self.root = Self.replacing(target, in: root, with: .split(axis, .leaf(target), .leaf(window)))
+        self.root = Self.replacing(target, in: root, with: .split(axis, 0.5, .leaf(target), .leaf(window)))
     }
 
     /// Removes `window`; its sibling takes over the parent's space.
@@ -77,14 +78,55 @@ struct BSPTree: Equatable {
         }
     }
 
+    /// Makes every split equal again.
+    mutating func evenOut() {
+        root = root.map(Self.evened)
+    }
+
+    /// Moves the divider nearest to `window` along `direction` that way. `hidden` windows have no tile (MD-27).
+    mutating func moveDivider(_ direction: Direction, nextTo window: WindowID, by distance: CGFloat, in rect: CGRect,
+                              gap: CGFloat, minimums: [WindowID: CGSize] = [:], hidden: Set<WindowID> = []) {
+        let path = path(to: window, in: rect, gap: gap, minimums: minimums, hidden: hidden)
+        let axis: Axis = direction == .left || direction == .right ? .horizontal : .vertical
+        guard let index = path.lastIndex(where: { $0.axis == axis }) else { return }
+        let offset = direction == .left || direction == .up ? -distance : distance
+        move([index: path[index].divider + offset], on: path, gap: gap, minimums: minimums, hidden: hidden)
+    }
+
+    /// Moves the dividers next to `window` to where its edges are in `frame`. Edges that are less than
+    /// `tolerance` away from its tile stay, and so do those at the edge of the display.
+    mutating func resize(_ window: WindowID, to frame: CGRect, tolerance: CGFloat, in rect: CGRect, gap: CGFloat,
+                         minimums: [WindowID: CGSize] = [:], hidden: Set<WindowID> = []) {
+        var shown = self
+        for id in hidden { shown.remove(id) }
+        guard let tile = shown.layout(in: rect, gap: gap, minimums: minimums)[window] else { return }
+        let path = path(to: window, in: rect, gap: gap, minimums: minimums, hidden: hidden)
+        var dividers: [Int: CGFloat] = [:]
+        func pull(_ axis: Axis, isFirst: Bool, from old: CGFloat, to new: CGFloat) {
+            guard abs(new - old) > tolerance,
+                  let index = path.lastIndex(where: { $0.axis == axis && $0.isFirst == isFirst }) else { return }
+            dividers[index] = isFirst ? new : new - gap
+        }
+        pull(.horizontal, isFirst: true, from: tile.maxX, to: frame.maxX)
+        pull(.horizontal, isFirst: false, from: tile.minX, to: frame.minX)
+        pull(.vertical, isFirst: true, from: tile.maxY, to: frame.maxY)
+        pull(.vertical, isFirst: false, from: tile.minY, to: frame.minY)
+        move(dividers, on: path, gap: gap, minimums: minimums, hidden: hidden)
+    }
+
+    /// Lays out the split that holds `window` the other way.
+    mutating func rotateSplit(of window: WindowID, hidden: Set<WindowID> = []) {
+        root = root.flatMap { Self.rotating(window, in: $0, hidden: hidden) } ?? root
+    }
+
     /// The window whose tile contains `point`, ignoring `excluded`.
     static func window(at point: CGPoint, excluding excluded: WindowID, in frames: [WindowID: CGRect]) -> WindowID? {
         frames.first { $0.key != excluded && $0.value.contains(point) }?.key
     }
 
     /// Computes a frame for every window. `gap` is the spacing between sibling windows.
-    /// A split gives a side its windows' `minimums` when half isn't enough, and lays out the other way
-    /// while its own direction doesn't fit. Splits whose windows fit stay equal.
+    /// A split gives a side its windows' `minimums` when its share isn't enough, and lays out the other way
+    /// while its own direction doesn't fit. Splits whose windows fit keep their shares.
     func layout(in rect: CGRect, gap: CGFloat, minimums: [WindowID: CGSize] = [:]) -> [WindowID: CGRect] {
         var result: [WindowID: CGRect] = [:]
         if let root { Self.layout(root, in: rect, gap: gap, minimums: minimums, into: &result) }
@@ -156,26 +198,26 @@ struct BSPTree: Equatable {
     private static func leaves(of node: Node) -> [WindowID] {
         switch node {
         case .leaf(let id): return [id]
-        case .split(_, let a, let b): return leaves(of: a) + leaves(of: b)
+        case .split(_, _, let a, let b): return leaves(of: a) + leaves(of: b)
         }
     }
 
     private static func replacing(_ target: WindowID, in node: Node, with replacement: Node) -> Node {
         switch node {
         case .leaf(let id): return id == target ? replacement : node
-        case .split(let axis, let a, let b):
-            return .split(axis, replacing(target, in: a, with: replacement), replacing(target, in: b, with: replacement))
+        case .split(let axis, let share, let a, let b):
+            return .split(axis, share, replacing(target, in: a, with: replacement), replacing(target, in: b, with: replacement))
         }
     }
 
     private static func removing(_ target: WindowID, from node: Node) -> Node? {
         switch node {
         case .leaf(let id): return id == target ? nil : node
-        case .split(let axis, let a, let b):
+        case .split(let axis, let share, let a, let b):
             let newA = removing(target, from: a)
             let newB = removing(target, from: b)
             switch (newA, newB) {
-            case let (a?, b?): return .split(axis, a, b)
+            case let (a?, b?): return .split(axis, share, a, b)
             case let (a?, nil): return a
             case let (nil, b?): return b
             case (nil, nil): return nil
@@ -186,52 +228,157 @@ struct BSPTree: Equatable {
     private static func mapLeaves(_ node: Node, _ transform: (WindowID) -> WindowID) -> Node {
         switch node {
         case .leaf(let id): return .leaf(transform(id))
-        case .split(let axis, let a, let b): return .split(axis, mapLeaves(a, transform), mapLeaves(b, transform))
+        case .split(let axis, let share, let a, let b): return .split(axis, share, mapLeaves(a, transform), mapLeaves(b, transform))
         }
     }
+
+    private static func evened(_ node: Node) -> Node {
+        guard case .split(let axis, _, let a, let b) = node else { return node }
+        return .split(axis, 0.5, evened(a), evened(b))
+    }
+
+    /// Nil when no split around `window` has tiles on both sides.
+    private static func rotating(_ window: WindowID, in node: Node, hidden: Set<WindowID>) -> Node? {
+        guard case .split(let axis, let share, let a, let b) = node else { return nil }
+        let isFirst = leaves(of: a).contains(window)
+        if let inner = rotating(window, in: isFirst ? a : b, hidden: hidden) {
+            return .split(axis, share, isFirst ? inner : a, isFirst ? b : inner)
+        }
+        guard leaves(of: node).contains(window), !hidden.isSuperset(of: leaves(of: isFirst ? b : a)) else { return nil }
+        return .split(axis.flipped, share, a, b)
+    }
+
+    // MARK: Dividers
+
+    /// A split around a window, as the layout shows it. Splits with tiles on one side only aren't on the path.
+    private struct Step {
+        let split: Node
+        let axis: Axis
+        /// Whether the window is in the first child.
+        let isFirst: Bool
+        let rect: CGRect
+        /// Where the first child ends.
+        let divider: CGFloat
+    }
+
+    /// The splits from the whole layout down to `window`.
+    private func path(to window: WindowID, in rect: CGRect, gap: CGFloat, minimums: [WindowID: CGSize],
+                      hidden: Set<WindowID>) -> [Step] {
+        guard contains(window), !hidden.contains(window) else { return [] }
+        var steps: [Step] = [], node = root, rect = rect
+        while case .split(let own, let share, let a, let b)? = node {
+            let isFirst = Self.leaves(of: a).contains(window)
+            node = isFirst ? a : b
+            guard let shownA = Self.showing(a, hidden: hidden), let shownB = Self.showing(b, hidden: hidden) else { continue }
+            let (axis, length) = Self.split(rect, axis: own, share: share, shownA, shownB, gap: gap, minimums: minimums)
+            steps.append(Step(split: .split(own, share, shownA, shownB), axis: axis, isFirst: isFirst, rect: rect,
+                              divider: rect.start(along: axis) + length))
+            let (first, second) = Self.sides(of: rect, axis: axis, length: length, gap: gap)
+            rect = isFirst ? first : second
+        }
+        return steps
+    }
+
+    private static func showing(_ node: Node, hidden: Set<WindowID>) -> Node? {
+        hidden.reduce(node) { node, id in node.flatMap { removing(id, from: $0) } }
+    }
+
+    /// Moves `dividers`, given by their place on `path`, as far as the windows' minimum sizes allow. The other
+    /// dividers on the path stay where they are, so only the tiles next to a moved one change size.
+    private mutating func move(_ dividers: [Int: CGFloat], on path: [Step], gap: CGFloat, minimums: [WindowID: CGSize],
+                               hidden: Set<WindowID>) {
+        guard !dividers.isEmpty, var rect = path.first?.rect else { return }
+        var dividers = dividers
+        // A moved divider also stops before the window, and what is stacked with it, would be too small. Without
+        // this, it would push the divider on the window's other side.
+        for (index, wanted) in dividers {
+            let step = path[index]
+            guard let inner = path.indices.last(where: { $0 > index && path[$0].axis == step.axis }),
+                  case .split(_, _, let a, let b) = path[inner].split,
+                  let need = Self.extent(of: Self.minimumSizes(of: step.isFirst ? b : a, gap: gap, minimums: minimums), along: step.axis,
+                                         within: path[inner].rect.length(along: step.axis.flipped)) else { continue }
+            let other = dividers[inner] ?? path[inner].divider
+            dividers[index] = step.isFirst ? max(wanted, other + gap + need) : min(wanted, other - gap - need)
+        }
+        var shares: [CGFloat] = []
+        for (index, step) in path.enumerated() {
+            guard case .split(let own, var share, let a, let b) = step.split else { return }
+            let axis = step.axis, start = rect.start(along: axis), length = rect.length(along: axis) - gap
+            let across = rect.length(along: axis.flipped)
+            let isMoved = dividers[index] != nil || start != step.rect.start(along: axis)
+                || rect.length(along: axis) != step.rect.length(along: axis)
+            // A split shown the other way for lack of room has no share of its own to change (MD-26).
+            if isMoved, axis == own,
+               let needA = Self.extent(of: Self.minimumSizes(of: a, gap: gap, minimums: minimums), along: axis, within: across),
+               let needB = Self.extent(of: Self.minimumSizes(of: b, gap: gap, minimums: minimums), along: axis, within: across),
+               needA + needB <= length {
+                share = min(max((dividers[index] ?? step.divider) - start, needA), length - needB) / length
+            }
+            shares.append(share)
+            let (shown, first) = Self.split(rect, axis: own, share: share, a, b, gap: gap, minimums: minimums)
+            let (one, other) = Self.sides(of: rect, axis: shown, length: first, gap: gap)
+            rect = step.isFirst ? one : other
+        }
+        root = root.map { Self.sharing(shares[...], in: $0, path: path[...], hidden: hidden) }
+    }
+
+    /// Writes `shares` into the splits of `path`, skipping those that aren't on it.
+    private static func sharing(_ shares: ArraySlice<CGFloat>, in node: Node, path: ArraySlice<Step>, hidden: Set<WindowID>) -> Node {
+        guard let share = shares.first, let step = path.first, case .split(let axis, let old, let a, let b) = node else { return node }
+        guard showing(a, hidden: hidden) != nil else { return .split(axis, old, a, sharing(shares, in: b, path: path, hidden: hidden)) }
+        guard showing(b, hidden: hidden) != nil else { return .split(axis, old, sharing(shares, in: a, path: path, hidden: hidden), b) }
+        let rest = (shares.dropFirst(), path.dropFirst())
+        return step.isFirst ? .split(axis, share, sharing(rest.0, in: a, path: rest.1, hidden: hidden), b)
+            : .split(axis, share, a, sharing(rest.0, in: b, path: rest.1, hidden: hidden))
+    }
+
+    // MARK: Layout
 
     private static func layout(_ node: Node, in rect: CGRect, gap: CGFloat, minimums: [WindowID: CGSize],
                                into result: inout [WindowID: CGRect]) {
         switch node {
         case .leaf(let id):
             result[id] = rect.integral
-        case .split(let axis, let a, let b):
-            let first: CGRect
-            let second: CGRect
-            let (axis, length) = split(rect, axis: axis, a, b, gap: gap, minimums: minimums)
-            // The second child takes the remainder, so the gap stays exact.
-            switch axis {
-            case .horizontal:
-                first = CGRect(x: rect.minX, y: rect.minY, width: length, height: rect.height)
-                second = CGRect(x: rect.minX + length + gap, y: rect.minY, width: rect.width - length - gap, height: rect.height)
-            case .vertical:
-                first = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: length)
-                second = CGRect(x: rect.minX, y: rect.minY + length + gap, width: rect.width, height: rect.height - length - gap)
-            }
+        case .split(let axis, let share, let a, let b):
+            let (axis, length) = split(rect, axis: axis, share: share, a, b, gap: gap, minimums: minimums)
+            let (first, second) = sides(of: rect, axis: axis, length: length, gap: gap)
             layout(a, in: first, gap: gap, minimums: minimums, into: &result)
             layout(b, in: second, gap: gap, minimums: minimums, into: &result)
         }
     }
 
-    /// A split's direction and its first child's length: half on a whole point, unless a side needs more for
-    /// its windows' minimum sizes. The other direction is used only while the split's own doesn't fit.
-    private static func split(_ rect: CGRect, axis: Axis, _ a: Node, _ b: Node, gap: CGFloat,
-                              minimums: [WindowID: CGSize]) -> (Axis, CGFloat) {
-        func half(_ axis: Axis) -> CGFloat {
-            (((axis == .horizontal ? rect.width : rect.height) - gap) / 2).rounded(.down)
+    /// The two sides of a split. The second child takes the remainder, so the gap stays exact.
+    private static func sides(of rect: CGRect, axis: Axis, length: CGFloat, gap: CGFloat) -> (CGRect, CGRect) {
+        switch axis {
+        case .horizontal:
+            (CGRect(x: rect.minX, y: rect.minY, width: length, height: rect.height),
+             CGRect(x: rect.minX + length + gap, y: rect.minY, width: rect.width - length - gap, height: rect.height))
+        case .vertical:
+            (CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: length),
+             CGRect(x: rect.minX, y: rect.minY + length + gap, width: rect.width, height: rect.height - length - gap))
         }
-        guard !minimums.isEmpty else { return (axis, half(axis)) }
+    }
+
+    /// A split's direction and its first child's length: its share on a whole point, unless a side needs more for
+    /// its windows' minimum sizes. The other direction is used only while the split's own doesn't fit.
+    private static func split(_ rect: CGRect, axis: Axis, share: CGFloat, _ a: Node, _ b: Node, gap: CGFloat,
+                              minimums: [WindowID: CGSize]) -> (Axis, CGFloat) {
+        func wanted(_ candidate: Axis) -> CGFloat {
+            // The small extra keeps a share that stands for whole points from rounding down to one less.
+            ((rect.length(along: candidate) - gap) * (candidate == axis ? share : 0.5) + 0.001).rounded(.down)
+        }
+        guard !minimums.isEmpty else { return (axis, wanted(axis)) }
         let sizesA = minimumSizes(of: a, gap: gap, minimums: minimums)
         let sizesB = minimumSizes(of: b, gap: gap, minimums: minimums)
         for candidate in [axis, axis.flipped] {
-            let length = candidate == .horizontal ? rect.width : rect.height
-            let across = candidate == .horizontal ? rect.height : rect.width
+            let length = rect.length(along: candidate)
+            let across = rect.length(along: candidate.flipped)
             guard let needA = extent(of: sizesA, along: candidate, within: across),
                   let needB = extent(of: sizesB, along: candidate, within: across),
                   needA + gap + needB <= length else { continue }
-            return (candidate, min(max(half(candidate), needA), length - gap - needB))
+            return (candidate, min(max(wanted(candidate), needA), length - gap - needB))
         }
-        return (axis, half(axis))
+        return (axis, wanted(axis))
     }
 
     /// The least length along `axis` that one of `sizes` needs while fitting in `across` the other way.
@@ -248,7 +395,7 @@ struct BSPTree: Equatable {
         case .leaf(let id):
             let minimum = minimums[id] ?? .zero
             return [CGSize(width: max(minimum.width, smallestTile.width), height: max(minimum.height, smallestTile.height))]
-        case .split(_, let a, let b):
+        case .split(_, _, let a, let b):
             let sizesB = minimumSizes(of: b, gap: gap, minimums: minimums)
             var sizes: [CGSize] = []
             for x in minimumSizes(of: a, gap: gap, minimums: minimums) {
@@ -269,4 +416,9 @@ struct BSPTree: Equatable {
 
 private extension BSPTree.Axis {
     var flipped: Self { self == .horizontal ? .vertical : .horizontal }
+}
+
+private extension CGRect {
+    func start(along axis: BSPTree.Axis) -> CGFloat { axis == .horizontal ? minX : minY }
+    func length(along axis: BSPTree.Axis) -> CGFloat { axis == .horizontal ? width : height }
 }
