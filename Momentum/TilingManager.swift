@@ -73,12 +73,25 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     /// Windows each layout set aside because they don't fit. Momentum moves them to the center once.
     @ObservationIgnored private var setAside: [LayoutKey: Set<WindowID>] = [:]
     @ObservationIgnored private(set) var sizeCheckTask: Task<Void, Never>?
+    /// Windows in the scratchpad (MD-43). They float, and hide on the last Desktop.
+    @ObservationIgnored private(set) var scratchpad: [WindowID] = [] {
+        didSet { if scratchpad.isEmpty { scratchpadSpace = nil } }
+    }
+    @ObservationIgnored private var scratchpadTree = BSPTree()
+    /// The Desktop that shows the scratchpad, or nil while it's hidden.
+    @ObservationIgnored private var scratchpadSpace: SpaceID?
+    /// The scratchpad window that had the focus last, and the window that had it before the scratchpad showed.
+    @ObservationIgnored private var scratchpadFocus: WindowID?
+    @ObservationIgnored private var focusBeforeScratchpad: WindowID?
+    @ObservationIgnored private(set) var tuckAwayTask: Task<Void, Never>?
 
     /// Apps that size windows in steps (like Terminal's character grid) can end up to this much larger than
     /// asked without having a minimum size (MD-23). Terminal rounds by about 3 pt at its default font.
     private static let sizeStep: CGFloat = 8
     /// How far a shortcut moves a divider, as in Hyprland-based desktops like Omarchy.
     private static let dividerStep: CGFloat = 100
+    /// How much of the tiling area stays free around the scratchpad, so the tiles under it show.
+    private static let scratchpadMargin: CGFloat = 40
 
     private struct AnimationState {
         let key: LayoutKey
@@ -142,7 +155,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     var automationState: AutomationState { automationState(occupied: nil) }
 
     func automationStateWithWindows() async -> AutomationState {
-        automationState(occupied: await environment.occupiedSpaces())
+        automationState(occupied: await environment.occupiedSpaces(Set(scratchpad)))
     }
 
     private func automationState(occupied: Set<SpaceID>?) -> AutomationState {
@@ -196,16 +209,18 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         for (id, state) in animations where bounds(for: state.key, in: inventory) != state.bounds {
             cancelAnimation(on: id)
         }
+        tuckAwayScratchpad()
         let current = environment.windows()
         // Listing every window is slow, and only a window without a Space needs it.
         lazy var existing = environment.existingWindowIDs()
         var memberships: [WindowID: DisplayLayoutState.Membership] = [:]
-        let remembered = Set(layoutState.trees.values.flatMap(\.windows)).union(floating).union(current.map(\.id))
+        let remembered = Set(layoutState.trees.values.flatMap(\.windows)).union(floating).union(scratchpad).union(current.map(\.id))
         for id in remembered {
             if let space = environment.space(id) { memberships[id] = .space(space) }
             else if existing?.contains(id) == false { memberships[id] = .closed }
         }
         floating = floating.filter { memberships[$0] != .closed }
+        scratchpad = scratchpad.filter { memberships[$0] != .closed }
         minimumSizes = minimumSizes.filter { memberships[$0.key] != .closed }
         requested = requested.filter { memberships[$0.key] != .closed }
         writeCounts = writeCounts.filter { memberships[$0.key] != .closed }
@@ -251,6 +266,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
                               membership: memberships, focused: environment.focusedWindow()?.id,
                               prioritized: prioritizing, spaceOwners: spaceOwners)
         for key in visible.keys { apply(key) }
+        layOutScratchpad()
         setAside = setAside.filter { layoutState.trees[$0.key] != nil }
         updateNoRoomMessage(on: visible.keys)
         updateOutline()
@@ -521,7 +537,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     }
 
     private func isFloating(_ window: TilingEnvironment.Window) -> Bool {
-        floating.contains(window.id) || window.bundleID.map(config.floatingBundleIDs.contains) == true
+        floating.contains(window.id) || scratchpad.contains(window.id) || window.bundleID.map(config.floatingBundleIDs.contains) == true
     }
 
     /// Runs `action` for a connected app and returns why it couldn't, or nil once it's done.
@@ -537,7 +553,8 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
                 if task == desktopSwitchTask { break }
             }
             return lastDesktopSwitchError
-        case .sendToDesktop, .sendAndFollowToDesktop:
+        case .toggleScratchpad where !isEnabled, .sendToScratchpad where !isEnabled: break
+        case .sendToDesktop, .sendAndFollowToDesktop, .toggleScratchpad, .sendToScratchpad:
             dismissDesktopMoveError(); dismissDesktopSwitchError()
             perform(action)
             await actionTask?.value
@@ -586,7 +603,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         case .focus(let direction): focus(direction)
         case .move(let direction): swap(direction)
         case .toggleFloat:
-            guard let window = environment.focusedWindow(), window.isStandard else { return }
+            guard let window = environment.focusedWindow(), window.isStandard, !scratchpad.contains(window.id) else { return }
             // Floating by choice or for lack of room, the window joins tiling ahead of the others (MD-29).
             if floating.remove(window.id) != nil || isSetAside(window.id) {
                 reconcile(prioritizing: window.id)
@@ -603,6 +620,8 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
                 tree.moveDivider(direction, nextTo: window, by: Self.dividerStep, in: bounds, gap: config.gap,
                                  minimums: minimumSizes, hidden: hidden)
             }
+        case .toggleScratchpad: toggleScratchpad()
+        case .sendToScratchpad: sendToScratchpad()
         case .rotateSplit: editFocusedLayout { tree, window, _, hidden in tree.rotateSplit(of: window, hidden: hidden) }
         case .toggleKeepAwake, .toggleFlow, .endFlow: break
         case .sendToPreviousDisplay: sendToDisplay(.previous)
@@ -622,7 +641,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
 
     /// The Desktop with a window that comes before or after this one, or nil to stay here.
     private func neighborDesktop(_ step: DisplayTopology.Step) async -> Int? {
-        guard let occupied = await environment.occupiedSpaces(), !Task.isCancelled else { return nil }
+        guard let occupied = await environment.occupiedSpaces(Set(scratchpad)), !Task.isCancelled else { return nil }
         guard let desktops = inventoryNow().sharedDesktops else {
             lastDesktopSwitchError = Self.unknownNumbers
             return nil
@@ -665,6 +684,11 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
 
     private func focus(_ direction: Direction) {
         reconcile()
+        if let window = environment.focusedWindow(), scratchpad.contains(window.id) {
+            let frames = Dictionary(uniqueKeysWithValues: scratchpad.compactMap { id in windows[id]?.frame.map { (id, $0) } })
+            if let neighbor = BSPTree.neighbor(of: window.id, direction: direction, in: frames) { windows[neighbor]?.focus() }
+            return
+        }
         guard let window = environment.focusedWindow(), let key = key(for: window, in: inventory),
               let bounds = bounds(for: key, in: inventory), let local = arrangement(for: key, bounds: bounds)?.frames,
               local[window.id] != nil else { return }
@@ -715,7 +739,10 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
             return
         }
         lastDesktopMoveError = nil
-        guard environment.space(window.id) != target else { return }
+        guard environment.space(window.id) != target else {
+            if leaveScratchpad(window.id) { reconcile() }
+            return
+        }
         guard !follows || snapshot.sharedDesktops != nil else {
             lastDesktopMoveError = Self.unknownNumbers
             environment.reportError()
@@ -723,6 +750,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         }
         startMove { [environment] in
             try await environment.moveToSpace(window.id, target)
+            self.leaveScratchpad(window.id)
             try Task.checkCancellation()
             let live = environment.inventory()
             guard live.topology.displays.contains(where: { $0.id == key.displayID }),
@@ -739,9 +767,141 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         let snapshot = inventoryNow()
         guard let window = environment.focusedWindow(), let source = key(for: window, in: snapshot),
               let destination = snapshot.topology.destination(from: source.displayID, step: step) else { return }
+        leaveScratchpad(window.id)
         // A single eligible display is a true no-op, including layout/frame writes.
         reconcile()
         transfer(window, to: destination, in: snapshot)
+    }
+
+    // MARK: Scratchpad
+
+    @discardableResult
+    private func leaveScratchpad(_ id: WindowID) -> Bool {
+        guard let index = scratchpad.firstIndex(of: id) else { return false }
+        scratchpad.remove(at: index)
+        return true
+    }
+
+    private func sendToScratchpad() {
+        reconcile()
+        guard let window = environment.focusedWindow(), window.isStandard, !scratchpad.contains(window.id),
+              let key = key(for: window, in: inventory) else { return }
+        guard scratchpadSpace != key.spaceID else {
+            scratchpad.append(window.id)
+            reconcile()
+            return
+        }
+        guard let hidden = hidingPlace(on: key.displayID, in: inventory) else { return }
+        let tiles = bounds(for: key, in: inventory).flatMap { arrangement(for: key, bounds: $0)?.frames } ?? [:]
+        let next = Direction.allCases.lazy.compactMap { BSPTree.neighbor(of: window.id, direction: $0, in: tiles) }.first
+            ?? tiles.keys.filter { $0 != window.id }.min()
+        startMove { [environment] in
+            try await environment.moveToSpace(window.id, hidden)
+            self.scratchpad.append(window.id)
+            next.flatMap { self.windows[$0] }?.focus()
+        }
+    }
+
+    /// Hides the scratchpad when one of its windows has the focus. Otherwise shows it, or brings it forward.
+    private func toggleScratchpad() {
+        let snapshot = inventoryNow(), focused = environment.focusedWindow()
+        if let focused, scratchpad.contains(focused.id), let key = key(for: focused, in: snapshot) {
+            guard let hidden = hidingPlace(on: key.displayID, in: snapshot) else { return }
+            scratchpadFocus = focused.id
+            let previous = focusBeforeScratchpad.flatMap { windows[$0] }
+            startMove { [environment] in
+                self.scratchpadSpace = nil
+                for id in self.scratchpad where environment.space(id) == key.spaceID { try await environment.moveToSpace(id, hidden) }
+                if let previous, environment.space(previous.id) == key.spaceID { previous.focus() }
+            }
+        } else {
+            let ids = scratchpad.filter { environment.space($0) != nil }
+            guard !ids.isEmpty, let display = currentDisplay(in: snapshot), let space = display.activeSpace?.id else {
+                environment.reportError()
+                return
+            }
+            focusBeforeScratchpad = focused?.id
+            startMove { try await self.showScratchpad(ids, on: space) }
+        }
+    }
+
+    private func showScratchpad(_ ids: [WindowID], on space: SpaceID) async throws {
+        scratchpadSpace = space
+        for id in ids where environment.space(id) != space { try await environment.moveToSpace(id, space) }
+        // An app lists a window only while its Desktop shows, and a moment after it got there.
+        var shown: [TilingEnvironment.Window] = []
+        for attempt in 0..<15 {
+            if attempt > 0 { try await environment.wait() }
+            await environment.reload?()
+            shown = environment.windows().filter { ids.contains($0.id) }
+            if shown.count == ids.count { break }
+        }
+        for window in shown {
+            windows[window.id] = window
+            requested[window.id] = nil
+        }
+        layOutScratchpad()
+        // Each one has to come in front of the tiles, and the last one keeps the focus.
+        let last = shown.first { $0.id == scratchpadFocus } ?? shown.last
+        for window in shown where window.id != last?.id {
+            window.focus()
+            try await environment.wait()
+        }
+        last?.focus()
+    }
+
+    /// Side by side over the tiles. A window that people move or resize stays that way until the scratchpad changes.
+    private func layOutScratchpad() {
+        guard let space = scratchpadSpace, !environment.mousePressed(),
+              let display = inventoryNow().topology.eligibleDisplays.first(where: { $0.activeSpace?.id == space }) else { return }
+        let bounds = display.tilingBounds(padding: config.outerPadding + Self.scratchpadMargin)
+        scratchpadTree.sync(with: scratchpad.filter { windows[$0] != nil }, focused: nil, bounds: bounds)
+        var written: [WindowID: CGRect] = [:]
+        for (id, frame) in scratchpadTree.layout(in: bounds, gap: config.gap, minimums: minimumSizes.filter { scratchpad.contains($0.key) })
+        where requested[id] != frame {
+            guard let window = windows[id], let current = window.frame else { continue }
+            requested[id] = frame
+            _ = write(window, frame, from: current, forceResize: current.size != frame.size, repairClamping: true)
+            written[id] = frame
+        }
+        checkSizes(written)
+    }
+
+    /// Leaving the Desktop hides the scratchpad too, so it's never left behind.
+    private func tuckAwayScratchpad() {
+        let displays = inventory.topology.displays
+        guard let space = scratchpadSpace, displays.allSatisfy({ $0.activeSpace != nil }),
+              !displays.contains(where: { $0.activeSpace?.id == space }) else { return }
+        scratchpadSpace = nil
+        guard let owner = inventory.desktops.first(where: { $0.value.desktopSpaces.contains(space) })?.key,
+              let hidden = hiddenDesktop(on: owner, in: inventory) else { return }
+        let ids = scratchpad.filter { environment.space($0) == space }
+        tuckAwayTask = Task { [weak self, environment] in
+            for id in ids { try? await environment.moveToSpace(id, hidden) }
+            self?.onStateChange?()
+        }
+    }
+
+    private func hidingPlace(on display: DisplayID, in snapshot: Spaces.DisplayInventory) -> SpaceID? {
+        if let hidden = hiddenDesktop(on: display, in: snapshot) { return hidden }
+        lastDesktopMoveError = "The scratchpad hides windows on another Desktop, and this display has only one."
+        environment.reportError()
+        return nil
+    }
+
+    /// The last Desktop that no display shows.
+    private func hiddenDesktop(on display: DisplayID, in snapshot: Spaces.DisplayInventory) -> SpaceID? {
+        let shown = Set(snapshot.topology.displays.compactMap { $0.activeSpace?.id })
+        return snapshot.desktops[display]?.desktopSpaces.last { !shown.contains($0) }
+    }
+
+    /// The display with the focused window, or else with the pointer.
+    private func currentDisplay(in snapshot: Spaces.DisplayInventory) -> DisplayTopology.Display? {
+        let displays = snapshot.topology.eligibleDisplays
+        if let window = environment.focusedWindow(), let key = key(for: window, in: snapshot) {
+            return displays.first { $0.id == key.displayID }
+        }
+        return environment.cursor().flatMap { point in displays.first { $0.frame.contains(point) } } ?? displays.first
     }
 
     private func transfer(_ window: TilingEnvironment.Window, to destination: DisplayTopology.Display,

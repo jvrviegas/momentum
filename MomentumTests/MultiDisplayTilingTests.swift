@@ -23,6 +23,7 @@ final class FakeTilingWindow {
     var minimumSize = CGSize.zero
     var focused = 0
     var onWrite: (() -> Void)?
+    var onFocus: (() -> Void)?
 
     init(_ id: WindowID, _ frame: CGRect, space: SpaceID) {
         self.id = id; self.frame = frame; self.space = space
@@ -42,7 +43,7 @@ final class FakeTilingWindow {
                   self.frame = frame; self.serverFrame = frame
                   self.onWrite?()
                   return true
-              }, focus: { self.focused += 1 }, readAppName: { self.appName })
+              }, focus: { self.focused += 1; self.onFocus?() }, readAppName: { self.appName })
     }
 }
 
@@ -101,7 +102,9 @@ final class TilingFixture {
               spaces: { ids in
                   Dictionary(uniqueKeysWithValues: ids.compactMap { id in self.windows.first { $0.id == id }.map { (id, $0.space) } })
               },
-              occupiedSpaces: { self.occupied.map { $0.union(self.windows.filter(\.orderedIn).map(\.space)) } },
+              occupiedSpaces: { ignored in
+                  self.occupied.map { $0.union(self.windows.filter { $0.orderedIn && !ignored.contains($0.id) }.map(\.space)) }
+              },
               existingWindowIDs: { self.windowListings += 1; return Set(self.windows.map(\.id)) },
               isOrderedIn: { id in self.windows.first { $0.id == id }?.orderedIn ?? false },
               serverFrame: { id in self.windows.first { $0.id == id }?.serverFrame },

@@ -156,7 +156,8 @@ struct AutomationTests {
         let result = try #require(reply["result"] as? [String: Any])
         #expect(result["version"] as? Int == 1)
         #expect(result["methods"] as? [String] == ["hello", "state", "subscribe", "switch-desktop", "previous-desktop", "next-desktop",
-                                                        "send-to-desktop", "toggle-float", "move-divider", "rotate-split", "retile",
+                                                        "send-to-desktop", "toggle-float", "move-divider", "rotate-split",
+                                                        "toggle-scratchpad", "send-to-scratchpad", "retile",
                                                         "toggle-keep-awake", "reserve", "outline"])
         #expect(f.questions == ["nc"])
     }

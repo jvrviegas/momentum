@@ -226,6 +226,10 @@ final class AutomationServer {
             run(.moveDivider(direction), id: request.id, for: connection)
         case .rotateSplit:
             run(.rotateSplit, id: request.id, for: connection)
+        case .toggleScratchpad:
+            run(.toggleScratchpad, id: request.id, for: connection)
+        case .sendToScratchpad:
+            run(.sendToScratchpad, id: request.id, for: connection)
         case .retile:
             run(.retile, id: request.id, for: connection)
         case .toggleKeepAwake:
