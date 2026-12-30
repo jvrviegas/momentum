@@ -16,6 +16,8 @@ enum AutomationProtocol {
         case nextDesktop = "next-desktop"
         case sendToDesktop = "send-to-desktop"
         case toggleFloat = "toggle-float"
+        case moveDivider = "move-divider"
+        case rotateSplit = "rotate-split"
         case retile
         case toggleKeepAwake = "toggle-keep-awake"
         case reserve, outline
@@ -44,6 +46,7 @@ enum AutomationProtocol {
         var version: Int?
         var number: Int?
         var follow: Bool?
+        var direction: String?
         var display: DisplayID?
         var edge: Edge?
         var size: Double?

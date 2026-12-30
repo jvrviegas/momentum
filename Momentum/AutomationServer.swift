@@ -218,6 +218,14 @@ final class AutomationServer {
             run(params.follow == true ? .sendAndFollowToDesktop(number) : .sendToDesktop(number), id: request.id, for: connection)
         case .toggleFloat:
             run(.toggleFloat, id: request.id, for: connection)
+        case .moveDivider:
+            guard let direction = params.direction.flatMap(Direction.init) else {
+                fail(request.id, .init(code: .invalidRequest, message: "direction must be left, right, up or down."), to: connection)
+                return
+            }
+            run(.moveDivider(direction), id: request.id, for: connection)
+        case .rotateSplit:
+            run(.rotateSplit, id: request.id, for: connection)
         case .retile:
             run(.retile, id: request.id, for: connection)
         case .toggleKeepAwake:

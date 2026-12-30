@@ -131,6 +131,23 @@ struct DisplayLayoutState {
         return true
     }
 
+    /// Applies `edit` to a layout's tree, given the windows that are set aside. Keeps it only if a tile changes.
+    @discardableResult
+    mutating func edit(_ key: LayoutKey, bounds: CGRect, gap: CGFloat, minimums: [WindowID: CGSize],
+                       _ edit: (inout BSPTree, Set<WindowID>) -> Void) -> Bool {
+        guard let before = arrangement(for: key, bounds: bounds, gap: gap, minimums: minimums), let old = trees[key] else { return false }
+        var tree = old
+        edit(&tree, before.setAside)
+        trees[key] = tree
+        guard arrangement(for: key, bounds: bounds, gap: gap, minimums: minimums)?.frames != before.frames else {
+            trees[key] = old
+            return false
+        }
+        return true
+    }
+
+    mutating func evenOut(_ key: LayoutKey) { trees[key]?.evenOut() }
+
     private static func ordered(_ lhs: LayoutKey, _ rhs: LayoutKey) -> Bool {
         lhs.displayID != rhs.displayID ? lhs.displayID < rhs.displayID : lhs.spaceID < rhs.spaceID
     }

@@ -448,7 +448,7 @@ struct MultiDisplayTilingTests {
         #expect(Set(manager.layoutState.trees[LayoutKey(displayID: 2, spaceID: 20)]?.windows ?? []) == [1, 2])
     }
 
-    @Test func localDropSwapsButResizingSnapsBackAndFloatingDropRemainsUntiled() async {
+    @Test func localDropSwapsButAnOuterEdgeSnapsBackAndFloatingDropRemainsUntiled() async {
         let f = TilingFixture(); defer { f.cleanup() }
         let first = FakeTilingWindow(1, CGRect(x: 10, y: 30, width: 200, height: 100), space: 10)
         let second = FakeTilingWindow(2, CGRect(x: 10, y: 30, width: 200, height: 100), space: 10)

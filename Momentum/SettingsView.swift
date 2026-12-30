@@ -40,6 +40,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 enum SettingsShortcutGroup: String, CaseIterable, Identifiable {
     case focus = "Focus"
     case move = "Move Windows"
+    case resize = "Resize Tiles"
     case desktops = "Desktops"
     case displays = "Displays"
     case other = "Other"
@@ -50,6 +51,7 @@ enum SettingsShortcutGroup: String, CaseIterable, Identifiable {
             switch action {
             case .focus: self == .focus
             case .move: self == .move
+            case .moveDivider, .rotateSplit: self == .resize
             case .sendToDesktop, .switchToDesktop, .previousDesktop, .nextDesktop, .sendAndFollowToDesktop: self == .desktops
             case .sendToPreviousDisplay, .sendToNextDisplay: self == .displays
             case .toggleFloat, .retile, .toggleKeepAwake, .toggleFlow, .endFlow: self == .other

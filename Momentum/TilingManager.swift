@@ -59,6 +59,8 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     @ObservationIgnored private var isTrackingDrag = false
     @ObservationIgnored private var dragResized = false
     @ObservationIgnored private var dragSource: LayoutKey?
+    /// The dragged window's layout before the drag. Each step of a resize starts from it (MD-39).
+    @ObservationIgnored private var dragStart: BSPTree?
     @ObservationIgnored private var animations: [DisplayID: AnimationState] = [:]
     /// Sizes apps kept when Momentum asked for less (MD-22). Forgotten on Retile and when the window closes.
     @ObservationIgnored private var minimumSizes: [WindowID: CGSize] = [:]
@@ -75,6 +77,8 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     /// Apps that size windows in steps (like Terminal's character grid) can end up to this much larger than
     /// asked without having a minimum size (MD-23). Terminal rounds by about 3 pt at its default font.
     private static let sizeStep: CGFloat = 8
+    /// How far a shortcut moves a divider, as in Hyprland-based desktops like Omarchy.
+    private static let dividerStep: CGFloat = 100
 
     private struct AnimationState {
         let key: LayoutKey
@@ -118,7 +122,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
     }
 
     func configurationDidChange() { refresh() }
-    func retile() { forgetMinimumSizes(); refresh() }
+    func retile() { startOver(); refresh() }
     func dismissDesktopMoveError() { lastDesktopMoveError = nil }
     func dismissDesktopSwitchError() {
         lastDesktopSwitchError = nil
@@ -423,9 +427,10 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         return true
     }
 
-    /// Retile measures minimum sizes again (MD-24).
-    private func forgetMinimumSizes() {
+    /// Retile measures minimum sizes again and makes the tiles in view equal (MD-24).
+    private func startOver() {
         minimumSizes.removeAll()
+        for key in layoutState.trees.keys where bounds(for: key, in: inventory) != nil { layoutState.evenOut(key) }
     }
 
     private func updateNoRoomMessage(on keys: some Collection<LayoutKey>) {
@@ -591,8 +596,14 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
                 reconcile()
             }
         case .retile:
-            forgetMinimumSizes()
+            startOver()
             reconcile()
+        case .moveDivider(let direction):
+            editFocusedLayout { [config, minimumSizes] tree, window, bounds, hidden in
+                tree.moveDivider(direction, nextTo: window, by: Self.dividerStep, in: bounds, gap: config.gap,
+                                 minimums: minimumSizes, hidden: hidden)
+            }
+        case .rotateSplit: editFocusedLayout { tree, window, _, hidden in tree.rotateSplit(of: window, hidden: hidden) }
         case .toggleKeepAwake, .toggleFlow, .endFlow: break
         case .sendToPreviousDisplay: sendToDisplay(.previous)
         case .sendToNextDisplay: sendToDisplay(.next)
@@ -683,6 +694,15 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
               let bounds = bounds(for: key, in: inventory) else { return }
         if layoutState.swap(window.id, direction: direction, in: key, bounds: bounds, gap: config.gap,
                             minimums: minimumSizes) { apply(key) }
+    }
+
+    private func editFocusedLayout(_ edit: (inout BSPTree, WindowID, CGRect, Set<WindowID>) -> Void) {
+        reconcile()
+        guard let window = environment.focusedWindow(), let key = key(for: window, in: inventory),
+              let bounds = bounds(for: key, in: inventory) else { return }
+        if layoutState.edit(key, bounds: bounds, gap: config.gap, minimums: minimumSizes, {
+            edit(&$0, window.id, bounds, $1)
+        }) { apply(key) }
     }
 
     private func sendToDesktop(_ number: Int, follows: Bool) {
@@ -793,6 +813,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
         isTrackingDrag = true
         dragResized = isResize
         dragSource = layoutState.trees.first(where: { $0.value.contains(id) })?.key
+        dragStart = dragSource.flatMap { layoutState.trees[$0] }
         // The window follows the pointer, so its frame now and the pointer tell where it is later.
         let grab = environment.mousePressed()
             ? environment.serverFrame(id).flatMap { frame in environment.cursor().map { (frame: frame, pointer: $0) } }
@@ -801,6 +822,7 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
             guard let self else { return }
             while environment.mousePressed() {
                 environment.showDropTargets(dropTargets(for: id, grab: grab))
+                if dragResized { makeRoom(for: id) }
                 try? await environment.wait()
             }
             environment.showDropTargets(nil)
@@ -809,6 +831,26 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
             isTrackingDrag = false
             guard let window = environment.windows().first(where: { $0.id == id }) else { return }
             drop(window, source: dragSource, resized: dragResized)
+        }
+    }
+
+    /// Gives the other tiles the space that the window being resized leaves them (MD-39).
+    private func makeRoom(for id: WindowID) {
+        guard isEnabled, let source = dragSource, let bounds = bounds(for: source, in: inventory),
+              let frame = environment.serverFrame(id), resize(id, to: frame, in: source, bounds: bounds),
+              let tiles = arrangement(for: source, bounds: bounds)?.frames else { return }
+        for (other, tile) in tiles where other != id && requested[other] != tile {
+            guard let window = windows[other] else { continue }
+            _ = write(window, tile, from: requested[other] ?? window.frame, forceResize: false, repairClamping: false)
+            requested[other] = tile
+        }
+    }
+
+    /// Returns whether a tile changed. An app that sizes in steps can be a little off its tile without a drag.
+    private func resize(_ id: WindowID, to frame: CGRect, in key: LayoutKey, bounds: CGRect) -> Bool {
+        layoutState.edit(key, bounds: bounds, gap: config.gap, minimums: minimumSizes) { tree, hidden in
+            tree = dragStart ?? tree
+            tree.resize(id, to: frame, tolerance: Self.sizeStep, in: bounds, gap: config.gap, minimums: minimumSizes, hidden: hidden)
         }
     }
 
@@ -851,6 +893,11 @@ let tilingSignposter = OSSignposter(subsystem: "com.joaoviegas.Momentum", catego
            let target = BSPTree.window(at: cursor, excluding: window.id, in: frames) {
             layoutState.swap(window.id, with: target, in: source)
         }
+        if resized, let source, key(for: window, in: snapshot) == source, let frame = window.frame,
+           let bounds = bounds(for: source, in: snapshot) {
+            _ = resize(window.id, to: frame, in: source, bounds: bounds)
+        }
+        dragStart = nil
         reconcile()
     }
 }

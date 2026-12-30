@@ -156,7 +156,8 @@ struct AutomationTests {
         let result = try #require(reply["result"] as? [String: Any])
         #expect(result["version"] as? Int == 1)
         #expect(result["methods"] as? [String] == ["hello", "state", "subscribe", "switch-desktop", "previous-desktop", "next-desktop",
-                                                        "send-to-desktop", "toggle-float", "retile", "toggle-keep-awake", "reserve", "outline"])
+                                                        "send-to-desktop", "toggle-float", "move-divider", "rotate-split", "retile",
+                                                        "toggle-keep-awake", "reserve", "outline"])
         #expect(f.questions == ["nc"])
     }
 
@@ -361,6 +362,16 @@ struct AutomationTests {
         #expect(f.manager.layoutState.trees[key]?.windows == [1])
         #expect(try await client.request("toggle-float")["result"] != nil)
         #expect(f.manager.layoutState.trees[key]?.windows ?? [] == [])
+        #expect(try await client.request("toggle-float")["result"] != nil)
+        f.tiling.windows.append(FakeTilingWindow(2, CGRect(x: 0, y: 30, width: 400, height: 300), space: 10))
+        #expect(try await client.request("retile")["result"] != nil)
+        let width = window.frame.width
+        #expect(try await client.request("move-divider", ["direction": "right"])["result"] != nil)
+        #expect(window.frame.width == width + 100)
+        #expect(try await client.request("rotate-split")["result"] != nil)
+        #expect(window.frame.width > width + 100)
+        #expect(code(try await client.request("move-divider")) == "invalid-request")
+        #expect(code(try await client.request("move-divider", ["direction": "north"])) == "invalid-request")
         f.manager.isEnabled = false
         #expect(code(try await client.request("toggle-float")) == "unavailable")
     }
