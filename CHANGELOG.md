@@ -2,6 +2,30 @@
 
 Notable changes to Momentum are documented here. Versions follow Semantic Versioning; `0.x` releases are early-stage and may change before stabilization.
 
+## [0.11.0] - 2026-12-30
+
+Early-stage prerelease with a development-signed app ZIP for local testing. It is not Developer ID-signed or notarized; automatic-update delivery is not validated.
+
+### Added
+
+- A scratchpad for windows you only need now and then, like notes, a chat or a music player. Send Window to Scratchpad takes the focused window out of the tiles and hides it. Show or Hide Scratchpad brings the scratchpad's windows up large over the tiles of any Desktop, and hides them again. The tiles under them don't move.
+- Leaving the Desktop hides the scratchpad too. To take a window out of the scratchpad, send it to a Desktop or display.
+- Both shortcuts are unbound until you set them in Settings › Keyboard Shortcuts › Other, so none of your current shortcuts change.
+- Connected apps can use the scratchpad too. `docs/spec/automation.md` describes the new commands.
+
+### Fixed
+
+- Resizing a tile no longer squeezes a narrow tile further away to less than 100 points. This could happen until Momentum had learned a window's minimum size.
+
+### Compatibility
+
+- Validation includes 296 automated tests and a live check of the scratchpad in a development build, on one display with 8 Desktops and partly disabled SIP. The narrow-tile fix is covered by automated tests only. Not yet checked live: more than one display, a scratchpad window whose app refuses its size, and a built ZIP end to end.
+- macOS doesn't let Momentum hide another app's window completely. Hidden scratchpad windows are on the last Desktop of their display that isn't showing, and you see them if you go there. Previous and Next Desktop don't count them.
+- The scratchpad needs a display with at least two Desktops.
+- Momentum doesn't save what is in the scratchpad. When it quits, those windows stay on the Desktop they're on, and become normal tiles there when it starts again.
+- Existing native Desktop API, SIP, and multi-display validation limitations remain unchanged.
+- The downloadable ZIP is a development build for testing, not a notarized installer or a signed Sparkle update.
+
 ## [0.10.0] - 2026-12-30
 
 Early-stage prerelease with a development-signed app ZIP for local testing. It is not Developer ID-signed or notarized; automatic-update delivery is not validated.
