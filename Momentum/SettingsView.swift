@@ -63,6 +63,7 @@ struct SettingsView: View {
     let manager: TilingManager
     let controller: AppController
     let flow: FlowService
+    let access: AutomationAccess
 
     @AppStorage("settings.selectedPage") private var selectedPage = SettingsPage.layout.rawValue
     @State private var newBundleID = ""
@@ -345,6 +346,35 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("Permissions")
+            }
+            Section {
+                if access.apps.isEmpty {
+                    Text("No app has asked to control Momentum.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(access.apps) { app in
+                    HStack {
+                        AppIcon(url: URL(filePath: app.path))
+                        VStack(alignment: .leading) {
+                            Text(app.name)
+                            Text(app.path).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle("Allow \(app.name)", isOn: Binding(
+                            get: { app.isAllowed }, set: { access.setAllowed($0, for: app) }
+                        ))
+                        .labelsHidden()
+                        Button("Remove", systemImage: "minus.circle") { access.forget(app) }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .help("Remove \(app.name)")
+                            .accessibilityLabel("Remove \(app.name)")
+                    }
+                }
+            } header: {
+                Text("Connected Apps")
+            } footer: {
+                Text("Allowed apps can see your displays and Desktops, switch Desktops, float and retile windows, turn Keep Awake on and off, and keep space free at the edge of a display. Momentum asks again if you remove an app.")
             }
             Section {
                 Text(configStore.location.path)

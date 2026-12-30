@@ -7,6 +7,8 @@ import SwiftUI
     private let keepAwake: KeepAwakeService
     private let flow: FlowService
     private let controller: AppController
+    private let access: AutomationAccess
+    private let automation: AutomationServer
     /// Sparkle updater; checks the GitHub Releases appcast (`SUFeedURL` in Info.plist).
     private let updaterController: SPUStandardUpdaterController?
 
@@ -19,9 +21,12 @@ import SwiftUI
         controller = AppController(store: configStore, keepAwake: keepAwake, flow: flow,
             performTiling: { [manager] in manager.perform($0) },
             refreshTiling: { [manager] in manager.configurationDidChange() })
+        access = AutomationAccess()
+        automation = AutomationServer(manager: manager, keepAwake: keepAwake, access: access)
         // Don't take over windows or check for updates when the app is only hosting unit tests.
         if !testing {
             controller.start()
+            automation.start()
             updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
             Task { [manager] in await manager.start() }
             #if DEBUG
@@ -41,7 +46,7 @@ import SwiftUI
         }
         .menuBarExtraStyle(.window)
         Settings {
-            SettingsView(configStore: configStore, manager: manager, controller: controller, flow: flow)
+            SettingsView(configStore: configStore, manager: manager, controller: controller, flow: flow, access: access)
         }
         .windowToolbarStyle(.unifiedCompact)
     }

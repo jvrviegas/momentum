@@ -1,0 +1,140 @@
+import CoreGraphics
+import Foundation
+
+/// The automation interface's messages, one JSON object per line. `docs/spec/automation.md` describes them.
+enum AutomationProtocol {
+    static let version = 1
+    /// The largest space a connected app can reserve at one edge, in points.
+    static let reservationRange: ClosedRange<Double> = 0...200
+
+    enum Method: String, CaseIterable {
+        case hello, state, subscribe
+        case switchDesktop = "switch-desktop"
+        case toggleFloat = "toggle-float"
+        case retile
+        case toggleKeepAwake = "toggle-keep-awake"
+        case reserve
+    }
+
+    enum Edge: String, Decodable {
+        case top, bottom, left, right
+
+        var reservation: WritableKeyPath<EdgeReservation, CGFloat> {
+            switch self {
+            case .top: \.top
+            case .bottom: \.bottom
+            case .left: \.left
+            case .right: \.right
+            }
+        }
+    }
+
+    struct Request: Decodable {
+        let id: Int
+        let method: String
+        let params: Params?
+    }
+
+    struct Params: Decodable {
+        var version: Int?
+        var number: Int?
+        var display: DisplayID?
+        var edge: Edge?
+        var size: Double?
+    }
+
+    struct Failure: Error, Encodable {
+        enum Code: String, Encodable {
+            case invalidRequest = "invalid-request"
+            case unsupportedMethod = "unsupported-method"
+            case unsupportedVersion = "unsupported-version"
+            case denied, unavailable
+        }
+        let code: Code
+        let message: String
+    }
+
+    struct Reply<Result: Encodable>: Encodable {
+        let id: Int?
+        var result: Result?
+        var error: Failure?
+    }
+
+    struct Event: Encodable {
+        let event = "state"
+        let data: AutomationState
+    }
+
+    struct Hello: Encodable {
+        let version = AutomationProtocol.version
+        let momentum = AppVersion().version
+        let methods = Method.allCases.map(\.rawValue)
+    }
+
+    struct Done: Encodable {}
+}
+
+/// What connected apps see. Everything Momentum can't tell is an explicit null or "unknown", never a guess.
+struct AutomationState: Encodable, Equatable {
+    enum Tiling: String, Encodable {
+        case active, paused
+        case needsPermission = "needs-permission"
+    }
+
+    enum Showing: String, Encodable {
+        case desktop, fullscreen, unknown
+    }
+
+    struct Display: Encodable, Equatable {
+        let id: DisplayID
+        /// Global top-left coordinates in points.
+        let frame: CGRect
+        let showing: Showing
+        let desktopCount: Int?
+        /// Position in this display's Mission Control order, from 1.
+        let activeDesktop: Int?
+        /// The number macOS gives this display's first Desktop, which `switch-desktop` counts from.
+        let firstDesktopNumber: Int?
+
+        private enum CodingKeys: CodingKey {
+            case id, x, y, width, height, showing, desktopCount, activeDesktop, firstDesktopNumber
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(id, forKey: .id)
+            try container.encode(frame.minX, forKey: .x)
+            try container.encode(frame.minY, forKey: .y)
+            try container.encode(frame.width, forKey: .width)
+            try container.encode(frame.height, forKey: .height)
+            try container.encode(showing, forKey: .showing)
+            // `encode` writes nil as null; the synthesized version would leave the key out.
+            try container.encode(desktopCount, forKey: .desktopCount)
+            try container.encode(activeDesktop, forKey: .activeDesktop)
+            try container.encode(firstDesktopNumber, forKey: .firstDesktopNumber)
+        }
+    }
+
+    let tiling: Tiling
+    /// Whether a Keep Awake session is active. The server fills it in, because tiling doesn't know.
+    var keepAwake = false
+    let displays: [Display]
+
+    init(inventory: Spaces.DisplayInventory, tiling: Tiling) {
+        self.tiling = tiling
+        let lists = inventory.topology.displays.map { inventory.desktops[$0.id]?.desktopSpaces }
+        // How macOS numbers Desktops across displays that each have their own isn't verified.
+        let isOneList = !lists.contains(nil) && Set(lists).count == 1
+        displays = inventory.topology.displays.map { display in
+            let desktops = inventory.desktops[display.id]?.desktopSpaces
+            let showing: Showing = switch display.activeSpace?.kind {
+            case .normal: .desktop
+            case .fullscreen: .fullscreen
+            case .unknown, nil: .unknown
+            }
+            return Display(id: display.id, frame: display.frame, showing: showing, desktopCount: desktops?.count,
+                           activeDesktop: display.activeSpace.flatMap { desktops?.firstIndex(of: $0.id) }.map { $0 + 1 },
+                           firstDesktopNumber: isOneList ? 1 : nil)
+        }
+    }
+}

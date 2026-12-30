@@ -41,3 +41,4 @@ warmer when a session finishes.
 | Focus (left, right, up, down) | Move keyboard focus to the neighboring window. Used only for windows, never for Flow | select, activate |
 | Desktop | A native macOS Desktop | Space, workspace |
 | Display | A connected screen | monitor, screen |
+| Connected app | Another app that asked to control Momentum | client, integration, plugin |
