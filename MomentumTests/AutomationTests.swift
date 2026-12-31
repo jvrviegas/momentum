@@ -8,7 +8,8 @@ import Testing
 @MainActor
 final class AutomationFixture {
     let tiling = TilingFixture()
-    let awake = KeepAwakeFixture()
+    let flow = FlowFixture()
+    var awake: KeepAwakeFixture { flow.awake }
     let manager: TilingManager
     let access: AutomationAccess
     let server: AutomationServer
@@ -29,7 +30,7 @@ final class AutomationFixture {
         }
         // Sockets allow about 100 characters, which the usual temporary folder can exceed.
         location = URL(filePath: "/tmp/momentum-\(UUID().uuidString.prefix(8))/automation.sock")
-        server = AutomationServer(manager: manager, keepAwake: awake.service, access: access, location: location)
+        server = AutomationServer(manager: manager, keepAwake: flow.keepAwake, flow: flow.flow, access: access, location: location)
         asked = { [weak self] in self?.questions.append($0) }
         server.start()
     }
@@ -54,7 +55,7 @@ final class AutomationFixture {
         clients.forEach { $0.crash() }
         server.stop()
         tiling.cleanup()
-        awake.cleanup()
+        flow.cleanup()
         UserDefaults.standard.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: location.deletingLastPathComponent())
     }
@@ -157,8 +158,8 @@ struct AutomationTests {
         #expect(result["version"] as? Int == 1)
         #expect(result["methods"] as? [String] == ["hello", "state", "subscribe", "switch-desktop", "previous-desktop", "next-desktop",
                                                         "send-to-desktop", "toggle-float", "move-divider", "rotate-split",
-                                                        "toggle-scratchpad", "send-to-scratchpad", "retile",
-                                                        "toggle-keep-awake", "reserve", "outline"])
+                                                        "toggle-scratchpad", "send-to-scratchpad", "retile", "toggle-tiling",
+                                                        "toggle-keep-awake", "toggle-flow", "end-flow", "reserve", "outline"])
         #expect(f.questions == ["nc"])
     }
 
@@ -402,6 +403,70 @@ struct AutomationTests {
         f.awake.time += 1800
         f.awake.scheduler.fireLatest()
         #expect(isOn(try await watcher.next(), "data") == false)
+    }
+
+    @Test func flowIsControlledAndEveryChangeIsReported() async throws {
+        let f = AutomationFixture(trusted: false); defer { f.cleanup() }
+        func flow(_ message: [String: Any]?, _ key: String = "data") throws -> [String: Any]? {
+            let value = try #require((message?[key] as? [String: Any])?["flow"])
+            return value as? [String: Any] // Explicitly null while Flow is inactive.
+        }
+        /// Seconds until the end the state names.
+        func left(_ flow: [String: Any]?) -> Double? { (flow?["endsAt"] as? Double).map { ($0 - Date.now.timeIntervalSince1970).rounded() } }
+        let client = try await f.greetedClient(), watcher = try await f.greetedClient()
+        #expect(try flow(try await watcher.request("subscribe"), "result") == nil)
+
+        #expect(try await client.request("toggle-flow")["result"] != nil)
+        var event = try flow(try await watcher.next())
+        #expect(event?["phase"] as? String == "session" && left(event) == 1500 && event?["pausedRemaining"] is NSNull)
+        f.flow.time += 60
+        #expect(try await client.request("toggle-flow")["result"] != nil)
+        event = try flow(try await watcher.next())
+        #expect(event?["phase"] as? String == "session" && event?["endsAt"] is NSNull && event?["pausedRemaining"] as? Int == 1440)
+        #expect(try await client.request("toggle-flow")["result"] != nil)
+        #expect(left(try flow(try await watcher.next())) == 1440)
+        // The session ends by itself, and its break follows.
+        f.flow.time += 1440
+        f.flow.scheduler.fireLatest()
+        event = try flow(try await watcher.next())
+        #expect(event?["phase"] as? String == "break" && left(event) == 300)
+        #expect(try await client.request("end-flow")["result"] != nil)
+        #expect(try flow(try await watcher.next()) == nil)
+        #expect(try await client.request("end-flow")["result"] != nil) // Nothing to end.
+        #expect(!f.flow.flow.isActive)
+    }
+
+    @Test func aRunningFlowIsNoChangeByItself() async throws {
+        let f = AutomationFixture(); defer { f.cleanup() }
+        let watcher = try await f.greetedClient()
+        f.flow.flow.start()
+        _ = try await watcher.request("subscribe")
+        f.flow.time += 60
+        f.flow.scheduler.fireLatest() // The menu-bar label's next minute.
+        f.awake.service.start()
+        let event = try await watcher.next()
+        #expect((event?["data"] as? [String: Any])?["keepAwake"] as? Bool == true)
+    }
+
+    @Test func tilingIsSwitchedOffAndOn() async throws {
+        let f = AutomationFixture(); defer { f.cleanup() }
+        func tiling(_ message: [String: Any]?) -> String? { (message?["data"] as? [String: Any])?["tiling"] as? String }
+        let client = try await f.greetedClient(), watcher = try await f.greetedClient()
+        _ = try await watcher.request("subscribe")
+        #expect(try await client.request("toggle-tiling")["result"] != nil)
+        #expect(!f.manager.isEnabled)
+        #expect(tiling(try await watcher.next()) == "paused")
+        #expect(code(try await client.request("retile")) == "unavailable")
+        #expect(try await client.request("toggle-tiling")["result"] != nil)
+        #expect(f.manager.isEnabled)
+        #expect(tiling(try await watcher.next()) == "active")
+    }
+
+    @Test func tilingCannotBeSwitchedWithoutItsPermissions() async throws {
+        let f = AutomationFixture(trusted: false); defer { f.cleanup() }
+        let client = try await f.greetedClient()
+        #expect(code(try await client.request("toggle-tiling")) == "unavailable")
+        #expect(f.manager.isEnabled)
     }
 
     @Test func keepAwakeThatMacOSRefusesIsReported() async throws {

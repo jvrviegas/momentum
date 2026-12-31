@@ -28,6 +28,7 @@ final class AutomationServer {
 
     private let manager: TilingManager
     private let keepAwake: KeepAwakeService
+    private let flow: FlowService
     private let access: AutomationAccess
     private let location: URL
     private var listener: DispatchSourceRead?
@@ -38,9 +39,11 @@ final class AutomationServer {
     /// A longer line than this can't be a request.
     private static let longestLine = 65_536
 
-    init(manager: TilingManager, keepAwake: KeepAwakeService, access: AutomationAccess, location: URL = AutomationServer.location) {
+    init(manager: TilingManager, keepAwake: KeepAwakeService, flow: FlowService, access: AutomationAccess,
+         location: URL = AutomationServer.location) {
         self.manager = manager
         self.keepAwake = keepAwake
+        self.flow = flow
         self.access = access
         self.location = location
     }
@@ -54,6 +57,7 @@ final class AutomationServer {
         listener = source
         manager.onStateChange = { [weak self] in self?.stateChanged() }
         keepAwake.onStateChange = { [weak self] in self?.stateChanged() }
+        flow.onStateChange = { [weak self] in self?.stateChanged() }
         access.onChange = { [weak self] in self?.dropDisallowed() }
         // Desktops and displays change without tiling too, for example while it's paused.
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification)
@@ -232,6 +236,20 @@ final class AutomationServer {
             run(.sendToScratchpad, id: request.id, for: connection)
         case .retile:
             run(.retile, id: request.id, for: connection)
+        case .toggleTiling:
+            // The state says needs-permission then, so the app couldn't show what it switched.
+            guard manager.isTrusted else {
+                fail(request.id, .init(code: .unavailable, message: "Momentum needs its tiling permissions."), to: connection)
+                return
+            }
+            manager.isEnabled.toggle()
+            succeed(request.id, AutomationProtocol.Done(), to: connection)
+        case .toggleFlow:
+            flow.toggle()
+            succeed(request.id, AutomationProtocol.Done(), to: connection)
+        case .endFlow:
+            flow.end()
+            succeed(request.id, AutomationProtocol.Done(), to: connection)
         case .toggleKeepAwake:
             keepAwake.toggle()
             if let problem = keepAwake.error {
@@ -330,7 +348,16 @@ final class AutomationServer {
     private func state() async -> AutomationState {
         var state = await manager.automationStateWithWindows()
         state.keepAwake = keepAwake.isActive
+        state.flow = flowState()
         return state
+    }
+
+    private func flowState() -> AutomationState.Flow? {
+        guard let phase = flow.phase else { return nil }
+        let remaining = flow.liveRemaining() ?? 0
+        return .init(phase: phase == .session ? .session : .break,
+                     endsAt: flow.isPaused ? nil : Int((Date.now.timeIntervalSince1970 + remaining).rounded()),
+                     pausedRemaining: flow.isPaused ? Int(remaining.rounded(.up)) : nil)
     }
 
     /// Several changes arrive together when a Desktop or display changes, so they go out as one event.
