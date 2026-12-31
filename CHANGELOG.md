@@ -2,6 +2,23 @@
 
 Notable changes to Momentum are documented here. Versions follow Semantic Versioning; `0.x` releases are early-stage and may change before stabilization.
 
+## [0.12.0] - 2026-12-31
+
+Early-stage prerelease with a development-signed app ZIP for local testing. It is not Developer ID-signed or notarized; automatic-update delivery is not validated.
+
+### Added
+
+- Connected apps can start, pause, resume and end Flow, and skip a break.
+- Connected apps can see whether a Flow session or break is running and when it ends, so a status bar can show the time left. They get an event when a session or break starts, pauses, resumes or ends.
+- Connected apps can turn automatic tiling off and on. `docs/spec/automation.md` describes the new commands.
+
+### Compatibility
+
+- Validation includes 300 automated tests and a live check of a development build with a connected app, on one display with 8 Desktops and partly disabled SIP. A Flow session was started, paused, resumed and ended, and tiling was turned off and on. Not yet checked live: a break, more than one display, and a built ZIP end to end.
+- Apps you already allowed can use the new commands and see Flow without asking again. Settings › Advanced › Connected Apps lists them, and you can turn one off there.
+- Existing native Desktop API, SIP, and multi-display validation limitations remain unchanged.
+- The downloadable ZIP is a development build for testing, not a notarized installer or a signed Sparkle update.
+
 ## [0.11.0] - 2026-12-30
 
 Early-stage prerelease with a development-signed app ZIP for local testing. It is not Developer ID-signed or notarized; automatic-update delivery is not validated.
