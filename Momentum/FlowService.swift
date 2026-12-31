@@ -88,14 +88,20 @@ struct SilentFlowNotifier: FlowNotifier {
 
 /// Times Flow sessions and breaks. Preferences are durable; sessions, breaks, and deadlines never are (FL-19).
 @Observable final class FlowService {
-    private(set) var phase: FlowPhase?
+    private(set) var phase: FlowPhase? {
+        didSet { onStateChange?() }
+    }
     /// The sleep-inclusive end of the running session or break; nil while paused.
-    private(set) var deadline: Double?
+    private(set) var deadline: Double? {
+        didSet { onStateChange?() }
+    }
     private(set) var pausedRemaining: Double?
     private(set) var currentTime: Double = 0
     private(set) var notificationStatus: FlowNotificationStatus = .notDetermined
     /// The Keep Awake revision Flow started, while it may still stop it (FL-15, FL-16).
     private(set) var keepAwakeRevision: Int?
+    /// Tells the automation interface that a session or break started, paused, went on or ended.
+    @ObservationIgnored var onStateChange: (() -> Void)?
 
     @ObservationIgnored private let store: ConfigStore
     @ObservationIgnored private let keepAwake: KeepAwakeService

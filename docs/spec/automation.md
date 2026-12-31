@@ -1,15 +1,15 @@
 # Functional Spec: Automation interface
 
-> Layer 2 behavior, released in the 0.8.0 prerelease, with AI-11 to AI-14 added in 0.9.0, AI-15 in 0.10.0 and AI-16 in 0.11.0. Update this file with any behavior change.
+> Layer 2 behavior, released in the 0.8.0 prerelease, with AI-11 to AI-14 added in 0.9.0, AI-15 in 0.10.0 and AI-16 in 0.11.0. AI-17 and AI-18 aren't released yet. Update this file with any behavior change.
 
 | | |
 |---|---|
 | **Area owner** | João |
-| **Verification** | 2026-12-28: automated tests with `nc` as a separate client process, including a denied, a crashed and an endless client. 2026-12-28: a live check on one display with 8 Desktops and partly disabled SIP covered the alert, state, events, Desktop switching, floating, retiling and edge reservations, including a crashed app. It found `switch-desktop` replying too early when Momentum and macOS share a shortcut; after the fix, a second run confirmed the reply comes once macOS has switched. Not yet run with more than one display. `toggle-keep-awake` and `keepAwake` are covered by automated tests only. 2026-12-30: 274 automated tests and a live check of AI-11 to AI-14 on one display with 8 Desktops and partly disabled SIP |
+| **Verification** | 2026-12-28: automated tests with `nc` as a separate client process, including a denied, a crashed and an endless client. 2026-12-28: a live check on one display with 8 Desktops and partly disabled SIP covered the alert, state, events, Desktop switching, floating, retiling and edge reservations, including a crashed app. It found `switch-desktop` replying too early when Momentum and macOS share a shortcut; after the fix, a second run confirmed the reply comes once macOS has switched. Not yet run with more than one display. `toggle-keep-awake` and `keepAwake` are covered by automated tests only. 2026-12-30: 274 automated tests and a live check of AI-11 to AI-14 on one display with 8 Desktops and partly disabled SIP. 2026-12-31: 300 automated tests and a live check of AI-17 and AI-18 on one display. A break wasn't seen live |
 
 ## Overview
 
-Other apps on the same Mac can read Momentum's displays and Desktops and whether Keep Awake is on, get an event when they change, and send a few commands. Momentum doesn't depend on any of these apps, and the interface has nothing specific to one of them.
+Other apps on the same Mac can read Momentum's displays and Desktops, whether Keep Awake is on and how Flow is going, get an event when they change, and send a few commands. Momentum doesn't depend on any of these apps, and the interface has nothing specific to one of them.
 
 ## Connecting
 
@@ -18,8 +18,8 @@ Momentum listens on `~/Library/Application Support/Momentum/automation.sock`. Se
 ```console
 $ (echo '{"id":1,"method":"hello","params":{"version":1}}'; sleep 60; echo '{"id":2,"method":"state"}'; sleep 1) \
     | nc -U ~/Library/Application\ Support/Momentum/automation.sock
-{"id":1,"result":{"version":1,"momentum":"0.7.6","methods":["hello","state","subscribe","switch-desktop","previous-desktop","next-desktop","send-to-desktop","toggle-float","move-divider","rotate-split","toggle-scratchpad","send-to-scratchpad","retile","toggle-keep-awake","reserve","outline"]}}
-{"id":2,"result":{"tiling":"active","keepAwake":false,"displays":[{"id":1,"x":0,"y":0,"width":1512,"height":982,"showing":"desktop","desktopCount":4,"activeDesktop":2,"firstDesktopNumber":1,"occupiedDesktops":[1,2,4]}]}}
+{"id":1,"result":{"version":1,"momentum":"0.7.6","methods":["hello","state","subscribe","switch-desktop","previous-desktop","next-desktop","send-to-desktop","toggle-float","move-divider","rotate-split","toggle-scratchpad","send-to-scratchpad","retile","toggle-tiling","toggle-keep-awake","toggle-flow","end-flow","reserve","outline"]}}
+{"id":2,"result":{"tiling":"active","keepAwake":false,"flow":null,"displays":[{"id":1,"x":0,"y":0,"width":1512,"height":982,"showing":"desktop","desktopCount":4,"activeDesktop":2,"firstDesktopNumber":1,"occupiedDesktops":[1,2,4]}]}}
 ```
 
 The pause leaves time to answer Momentum's question the first time. Allowing `nc` allows every script that uses it, so remove it again after trying this.
@@ -40,7 +40,10 @@ The pause leaves time to answer Momentum's question the first time. Allowing `nc
 | `toggle-scratchpad` | | `{}`. Shows the scratchpad on this Desktop, or hides it |
 | `send-to-scratchpad` | | `{}`. Acts on the focused window |
 | `retile` | | `{}` |
+| `toggle-tiling` | | `{}`. Turns automatic tiling off or on |
 | `toggle-keep-awake` | | `{}`. Starts with the remembered duration and mode, or stops |
+| `toggle-flow` | | `{}`. Starts, pauses or resumes a Flow session. During a break, starts the next session |
+| `end-flow` | | `{}`. Ends the Flow session or skips the break |
 | `reserve` | `display`, `edge` (`top`, `bottom`, `left`, `right`), `size` (0–200 points) | `{}` |
 | `outline` | `color` (like `#7aa2f7`, sRGB) and `width` (1–8 points), or neither to remove it | `{}`. Outlines the focused window |
 
@@ -62,6 +65,10 @@ An event looks like `{"event":"state","data":{…}}` and holds the whole state.
 |---|---|
 | `tiling` | `active`, `paused`, or `needs-permission` |
 | `keepAwake` | `true` while a Keep Awake session is active |
+| `flow` | null while Flow is inactive |
+| `flow.phase` | `session` or `break` |
+| `flow.endsAt` | When it ends, in whole seconds since 1970, or null while the session is paused |
+| `flow.pausedRemaining` | The whole seconds left of a paused session, or null while it runs |
 | `displays[].id` | The `CGDirectDisplayID` |
 | `displays[].x`, `y`, `width`, `height` | The display in points, from the top left of the main display |
 | `displays[].showing` | `desktop`, `fullscreen`, or `unknown` |
@@ -88,6 +95,8 @@ An event looks like `{"event":"state","data":{…}}` and holds the whole state.
 - **AI-14.** When an app sends `outline`, Momentum outlines the focused window, tiled or floating, just outside its edge and with its corners. The outline moves with the window one display refresh behind it, lets clicks through, and hides in Mission Control, in fullscreen and while tiling is paused. There is one outline: when another app asks, its own replaces it. It goes when the app removes it, disconnects, quits or crashes.
 - **AI-15.** When an app sends `move-divider` or `rotate-split`, it runs the same action as the shortcut (MD-38, MD-40). It succeeds even when there is nothing to move or rotate.
 - **AI-16.** When an app sends `toggle-scratchpad` or `send-to-scratchpad`, it runs the same action as the shortcut and replies once the windows have moved (MD-43 to MD-46). Windows in the scratchpad don't make a Desktop occupied (AI-11).
+- **AI-17.** When an app sends `toggle-flow` or `end-flow`, it runs the same action as the shortcut (FL-13), also without tiling permissions. The first session can make macOS ask about notifications (FL-09). An event follows when a session or break starts, pauses, goes on or ends. The time that passes is no event, because `endsAt` stays the same.
+- **AI-18.** When an app sends `toggle-tiling`, it changes the same switch as Automatic tiling in the menu, and `tiling` in the state follows. Without tiling permissions it's `unavailable`.
 
 ## Why not XPC
 

@@ -22,7 +22,7 @@ import SwiftUI
             performTiling: { [manager] in manager.perform($0) },
             refreshTiling: { [manager] in manager.configurationDidChange() })
         access = AutomationAccess()
-        automation = AutomationServer(manager: manager, keepAwake: keepAwake, access: access)
+        automation = AutomationServer(manager: manager, keepAwake: keepAwake, flow: flow, access: access)
         // Don't take over windows or check for updates when the app is only hosting unit tests.
         if !testing {
             controller.start()

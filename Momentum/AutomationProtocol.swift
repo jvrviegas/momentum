@@ -21,7 +21,10 @@ enum AutomationProtocol {
         case toggleScratchpad = "toggle-scratchpad"
         case sendToScratchpad = "send-to-scratchpad"
         case retile
+        case toggleTiling = "toggle-tiling"
         case toggleKeepAwake = "toggle-keep-awake"
+        case toggleFlow = "toggle-flow"
+        case endFlow = "end-flow"
         case reserve, outline
     }
 
@@ -131,10 +134,47 @@ struct AutomationState: Encodable, Equatable {
         }
     }
 
+    struct Flow: Encodable, Equatable {
+        enum Phase: String, Encodable {
+            case session, `break`
+        }
+
+        let phase: Phase
+        /// In whole seconds since 1970, or nil while the session is paused.
+        let endsAt: Int?
+        /// Whole seconds, or nil while it runs.
+        let pausedRemaining: Int?
+
+        private enum CodingKeys: CodingKey {
+            case phase, endsAt, pausedRemaining
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(phase, forKey: .phase)
+            try container.encode(endsAt, forKey: .endsAt)
+            try container.encode(pausedRemaining, forKey: .pausedRemaining)
+        }
+    }
+
     let tiling: Tiling
-    /// Whether a Keep Awake session is active. The server fills it in, because tiling doesn't know.
+    /// Whether a Keep Awake session is active. The server fills it and Flow in, because tiling doesn't know.
     var keepAwake = false
+    /// The running or paused Flow session or its break, or nil while Flow is inactive.
+    var flow: Flow?
     let displays: [Display]
+
+    private enum CodingKeys: CodingKey {
+        case tiling, keepAwake, flow, displays
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(tiling, forKey: .tiling)
+        try container.encode(keepAwake, forKey: .keepAwake)
+        try container.encode(flow, forKey: .flow)
+        try container.encode(displays, forKey: .displays)
+    }
 
     init(inventory: Spaces.DisplayInventory, tiling: Tiling, occupied: Set<SpaceID>?) {
         self.tiling = tiling
